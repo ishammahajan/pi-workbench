@@ -9,19 +9,18 @@
     "node": ">=22.19.0"
   },
   "files": [
-    "extensions/",
-    "policy/",
+    "assets/",
+    "scripts/",
     "skills/",
-    "templates/",
     "docs/",
     "README.md",
     "AGENTS.md"
   ],
   "pi": {
-    "extensions": ["./extensions/foundation.ts"],
     "skills": ["./skills/design-solution", "./skills/review-work"]
   },
   "scripts": {
+    "start": "node scripts/pi-workbench.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "check": "npm run typecheck && npm test"

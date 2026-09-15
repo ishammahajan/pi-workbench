@@ -1,6 +1,8 @@
 # 001: A small Pi-native foundation
 
-Status: implemented draft, pending user review.
+Status: historical first draft. The [native-profile decision](002-native-profiles.md)
+supersedes policy-extension delivery, optional global context, and package-only
+adoption. The other foundational choices remain draft choices pending user review.
 
 Authority: the user requested the first iteration of v0.1 for direct review (C08 in
 [the intent history](../intent/changes.md)). The choices below are reversible

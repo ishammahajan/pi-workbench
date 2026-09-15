@@ -11,6 +11,13 @@ Inspected the installed Pi 0.85.1 `README.md`, `docs/packages.md`, `docs/skills.
 extension examples. Inspected `buildSystemPrompt` and `formatSkillsForPrompt` in
 the installed distribution to clarify context placement and existing skill guidance.
 
+For the native-profile revision, also inspected `docs/settings.md` and
+`docs/environment-variables.md`, and the installed resource-loader and package-manager
+implementations. A native-loading check verifies both instruction files and shared-skill
+exclusion for trial and installed profiles. Pi 0.85.1's glob exclusions match literal
+patterns. Profile preparation expands the initial `!~/.agents/skills/**` exclusion to
+an absolute home path, which also works beneath dot-prefixed ancestor directories.
+
 The public [Pi documentation](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs)
 provides the corresponding upstream references. The installed version is the tested
 baseline; upstream documents may evolve.
@@ -18,7 +25,10 @@ baseline; upstream documents may evolve.
 Relevant findings:
 
 - Packages declare extensions and skills through native resource manifests.
-- `before_agent_start` receives the assembled prompt and can return modified text.
+- Pi natively loads global `AGENTS.md` and `APPEND_SYSTEM.md`. The original draft
+  used `before_agent_start`; the native-profile revision removes that hook.
+- A custom agent directory isolates profile-owned resources. Shared `.agents/skills`
+  and trusted project resources have separate discovery paths.
 - Context files and skill metadata are included in the system-prompt string.
 - Pi already explains when to read skills and how to resolve relative references.
 - Extensions execute with system access. Behavioral policy does not sandbox tools.
@@ -35,7 +45,7 @@ XML can clarify boundaries. Formal priority comes from the message hierarchy, wi
 provider-specific handling; naming a local file establishes no extra authority.
 
 Applied here: descriptive Markdown headings, direct instructions, and explicit
-scope. The global template and skills have distinct responsibilities.
+scope. The required global context and skills have distinct responsibilities.
 
 ### Anthropic: skill authoring
 
@@ -70,7 +80,7 @@ Relevant sections: tone, language, formatting, and organization.
 Prefer clear, conversational language, active voice, accessible wording, descriptive
 links, and appropriate formatting.
 
-Applied here: direct prose, sentence-case headings, and an optional global-context
+Applied here: direct prose, sentence-case headings, and a required global-context
 reference. Explicit user requirements and project conventions remain applicable.
 
 ### GitHub: lessons from agent files

@@ -40,6 +40,33 @@ complete transcript. Implementation choices are recorded separately in
   sequence of drafting, classification, and pre-implementation alignment. User
   acceptance of the delivered iteration remains pending.
 
+## Version 2: required native files and isolated profile adoption
+
+- **C09, required global context:** "The global `AGENTS.md` should not be a template
+  file in this repository since it is an integral part of our system. The user should
+  not have an option to not use it. Therefore, an always-applied `AGENTS.md` is required,
+  with a script to assist in installation."
+  The user also requested native `APPEND_SYSTEM.md` installation and a launch-only
+  option that leaves the global setup intact. Added I13 and superseded the optional
+  template and policy-extension delivery choices.
+- **C10, whole-profile adoption:** "Maybe we can have installation in a custom
+  directory in this repository (gitignored) by default (dry-run), and have the script
+  install the same directory as a replacement for the current one, which is backed up
+  before installation. This way the default action is just run (install locally + run)
+  rather than install, and when I feel confident I will replace using the install
+  function."
+  Added I14. The stated reason was potential conflicts with tools and extensions left
+  behind by installation into an existing harness. The approved plan interprets this
+  as a working local trial, rather than a mutation-free dry-run.
+- **C11, implementation approval:** "Yes, do it."
+  Approved the revised plan: persistent local trial by default, confirmed complete
+  global-directory replacement with backup and recovery, explicit data migration,
+  updated records, and disposable-directory checks. Approval covers implementation;
+  replacement of the user's real global profile remains a separate action.
+
+The [native-profile decision](../decisions/002-native-profiles.md) records the mechanism
+and its relationship to I02, I06, I08, and I09. Broader release acceptance remains open.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

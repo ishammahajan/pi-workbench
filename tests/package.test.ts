@@ -6,7 +6,7 @@ import test from "node:test";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-test("the package includes its declared resources and referenced policy", () => {
+test("the package includes native profile assets, launcher, and skills", () => {
 	const manifest = JSON.parse(
 		readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 	);
@@ -22,14 +22,15 @@ test("the package includes its declared resources and referenced policy", () => 
 	const [pack] = JSON.parse(output) as [{ files: { path: string }[] }];
 	const files = new Set(pack.files.map((file) => file.path));
 	const required = [
-		"policy/system.md",
-		"templates/global-AGENTS.md",
+		"assets/global/AGENTS.md",
+		"assets/global/APPEND_SYSTEM.md",
+		"assets/global/settings.json",
+		"scripts/pi-workbench.mjs",
 		"docs/intent/initial.md",
 		"docs/intent/current.md",
 		"docs/intent/changes.md",
 		"README.md",
 		"AGENTS.md",
-		...manifest.pi.extensions.map((path: string) => path.replace(/^\.\//, "")),
 		...manifest.pi.skills.map(
 			(path: string) => `${path.replace(/^\.\//, "")}/SKILL.md`,
 		),
@@ -37,5 +38,13 @@ test("the package includes its declared resources and referenced policy", () => 
 	for (const path of required) {
 		assert.ok(files.has(path), `missing package resource: ${path}`);
 	}
-	assert.ok([...files].every((path) => !path.startsWith("node_modules/")));
+	assert.equal(manifest.pi.extensions, undefined);
+	assert.ok(
+		[...files].every(
+			(path) =>
+				!/^(node_modules|\.pi-workbench|extensions|templates|policy)\//.test(
+					path,
+				),
+		),
+	);
 });

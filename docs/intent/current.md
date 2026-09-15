@@ -1,7 +1,8 @@
 # Current intent
 
-Version: 1. Status: confirmed substance and explicit user directions, transcribed
-for review in the first iteration. The implementation choices remain provisional.
+Version: 2. Status: confirmed substance and explicit user directions, including
+approved native instruction delivery and whole-profile installation. Wording and
+remaining implementation choices stay open to review.
 
 ## Outcome
 
@@ -56,6 +57,26 @@ Reason: the user wants freedom to learn from the rebuilt environment while retai
 access to the purpose that motivated it. The assistant maintains these records from
 natural conversation; the user reviews meaningful changes at the principle level.
 
+### I13. Make global context integral to the system
+
+Ship global `AGENTS.md` as a required system asset, alongside a natively loaded
+`APPEND_SYSTEM.md`. Provide installation assistance for both.
+
+Reason: the user considers global context an integral part of the working environment,
+so an optional personal template does not represent its intended role. This revises
+the initial delivery mechanism while preserving I08 and I09.
+
+### I14. Trial an isolated profile before whole-profile adoption
+
+Default to preparing and launching a persistent, gitignored profile inside this
+repository. When the user chooses installation, back up and replace the entire current
+Pi agent directory with the tested local profile. Preserve the previous setup intact
+in its backup and keep the local trial available.
+
+Reason: adding Workbench to an existing harness can retain conflicting tools,
+extensions, and policy. The user wants confidence from an isolated trial before
+adopting the same environment globally. This supports I02, I06, and I08.
+
 ## Current implementation direction
 
 The user requested a first iteration to review directly:
@@ -68,10 +89,16 @@ draft. Use minimal checks and trust Pi's documented behavior. Continue working w
 subagents in this session. Preserve the existing repository and global setup while
 preparing the new sibling repository for review.
 
-The package name, policy wording, delivery split, first two skills, and repository
-layout are assistant-selected draft choices. Their presence is not user acceptance.
-See the [foundation decision](../decisions/001-foundation.md) for rationale and the
-[release scope](../v0.1.md) for boundaries.
+The user subsequently approved native global files and a trial-first whole-profile
+installer with "Yes, do it." Implement that plan with reversible repository edits
+and disposable-profile checks. Actual replacement of the user's global profile remains
+a separate action. This supersedes the optional template, prompt extension, and
+package-registration-only adoption from the initial iteration.
+
+The package name, policy wording, and first two skills remain draft choices. See the
+[native-profile decision](../decisions/002-native-profiles.md), earlier
+[foundation decision](../decisions/001-foundation.md), and [release scope](../v0.1.md).
+Approval of this implementation plan remains distinct from final release acceptance.
 
 ## Updating this record
 
