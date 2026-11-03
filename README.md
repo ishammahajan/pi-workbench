@@ -13,14 +13,16 @@ A small Pi-native foundation for adaptive, intent-preserving work. This is
 - [Intent records](docs/intent/current.md), [design decisions](docs/decisions/002-native-profiles.md),
   and [release review notes](docs/v0.1.md).
 
-Pi loads the instruction files natively. Workbench supplies no prompt extension or
-custom tools. Use `/skill:design-solution` or `/skill:review-work` for explicit skill
-activation. [Instruction sources](docs/instruction-sources.md) records the guidance
+Pi loads the instruction files natively. Every Workbench launch includes the
+[pi-claude-bridge](https://pi.dev/packages/pi-claude-bridge) provider extension.
+An opt-in [CLM trial](#try-agent-controlled-context) adds
+context editing and annotation tools. Use `/skill:design-solution` or
+`/skill:review-work` for explicit skill activation. [Instruction sources](docs/instruction-sources.md) records the guidance
 considered when authoring the instructions.
 
 ## Run locally first
 
-Use Pi 0.85.1 on `PATH` and Node.js 22.19 or newer. From this repository:
+Use Pi 1.0.0 on `PATH` and Node.js 22.19 or newer. From this repository:
 
 ```sh
 node scripts/pi-workbench.mjs
@@ -50,7 +52,10 @@ with the shared-skill exclusion expanded to the current user's home path. Close 
 using the local profile before refreshing its resources.
 
 The launcher disables automatic extension, skill, prompt-template, and theme discovery,
-ignores project `.pi` configuration, and explicitly loads the two Workbench skills.
+ignores project `.pi` configuration, and explicitly loads the default
+`npm:pi-claude-bridge@0.9.2` extension alongside the two Workbench skills.
+The same package is declared in the default settings, so ordinary `pi` runs using an
+installed profile load it through normal package resolution as well.
 This also excludes shared `~/.agents/skills`. Project and ancestor `AGENTS.md` files
 still apply. Flags that replace the policy, disable context, add resources, enable
 project trust, or redirect session storage are reserved by the launcher.
@@ -61,6 +66,43 @@ ordinary environment variables and tool access remain available. This is profile
 isolation, not a filesystem or process sandbox. Choose a disposable working directory
 for experiments that modify files. `--offline` disables startup network operations;
 model requests still need their provider connection.
+
+## Try agent-controlled context
+
+Launch the reviewed CLM extension in the local profile:
+
+```sh
+node scripts/pi-workbench.mjs clm
+# Resume the most recent session for the current project with CLM loaded:
+node scripts/pi-workbench.mjs clm -- --continue
+```
+
+This explicitly loads `npm:@lolipopshock/pi-clm@1.0.0` in addition to the default
+bridge extension while keeping automatic
+extension discovery disabled. Pi downloads the package into the trial profile on
+first use, so allow network access for that launch. Workbench's native instructions
+and two skills still apply. No global installation or package registration is made.
+The development dependency pins the same CLM version for the offline loading test;
+normal launches do not load it.
+
+Inside Pi, use `/clm` to inspect effective context and revision diffs, `/clm status`
+for a summary, and `/clm-compact` to ask the agent to edit its own context. `/clm off`
+uses raw context; `/clm reset` discards the edited projection. Resume CLM sessions
+through the `clm` command to restore their projections. The ordinary `run` command
+loads no CLM and sees Pi's native context instead.
+
+CLM preserves raw session history and keeps the real system policy outside the
+editable mirror, but the agent can rewrite or drop any user message from working
+context. Its default overflow guard withholds older tool results and pauses Pi's
+threshold compaction; manual `/compact` resets the projection. Context changes may
+invalidate provider prompt caches. Mirrors and withheld-output files are temporary,
+not durable intent records. Review preservation of constraints, evidence recovery,
+and actual cost during the trial. See the [trial decision](docs/decisions/003-clm-trial.md).
+
+This is a per-launch experiment, not default adoption. The `install` command does
+not persist the CLI CLM selection; copying a profile with cached CLM files
+alone does not enable CLM in ordinary global Pi launches. The bridge extension is
+different: it is declared in profile settings, so installation carries it over.
 
 ## Replace the global profile when ready
 

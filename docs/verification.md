@@ -1,11 +1,42 @@
 # Foundation verification
 
+## CLM trial on Pi 1.0.0
+
+Review type: author self-review. Environment: Linux, Node.js 24.11.1, Pi 1.0.0,
+TypeScript 5.9.3, and `@lolipopshock/pi-clm` 1.0.0.
+
+Observed results:
+
+- `npm run check`: type checking and all six current tests passed. The added tests
+  cover opt-in versioned selection and Pi's actual resource loader with CLM, native
+  instructions, and the two skills in a disposable profile. Automatic extension
+  discovery stays disabled. The loader test uses the development package offline.
+- A separate disposable-profile check resolved the actual
+  `npm:@lolipopshock/pi-clm@1.0.0` source, loaded one extension with zero errors,
+  and exposed `clm` and `clm-compact`. Settings remained unchanged, with no package
+  registration. The temporary profile and downloaded package were removed.
+- The previously reviewed upstream CLM checkout passed type checking and all 182
+  upstream tests against Workbench's Pi 1.0.0 dependencies. Those lifecycle tests
+  use simulated contexts; they are not live model evaluations.
+- `npm audit` reported one high-severity transitive `brace-expansion` advisory in
+  Pi's dependency tree. No unrelated dependency override or audit fix was applied.
+- No model request, global profile installation, or live behavioral evaluation was
+  performed. Preservation of intent and actual cost remain user trial criteria.
+
+The `clm` command is per-launch selection, not persisted global adoption. See
+[decision 003](decisions/003-clm-trial.md) and the README for launch and resume commands.
+
+## Historical native-profile verification
+
+The following records the earlier implementation, not the current test count or a
+fresh verification of every historical installer guarantee.
+
 Updated: 2026-09-15 UTC. Review type: author self-review.
 
 Environment: Linux, Node.js 24.11.1, npm 11.6.2, Pi 0.85.1, and TypeScript 5.9.3.
 Node.js 22.19 is the declared minimum; execution at that minimum remains untested.
 
-## Native-profile revision
+### Native-profile revision
 
 Observed results:
 

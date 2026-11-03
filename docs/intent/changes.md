@@ -67,6 +67,26 @@ complete transcript. Implementation choices are recorded separately in
 The [native-profile decision](../decisions/002-native-profiles.md) records the mechanism
 and its relationship to I02, I06, I08, and I09. Broader release acceptance remains open.
 
+## Version 3: CLM trial and current Pi compatibility
+
+- **C12, experiment choice:** "I want to try CLM. Also I would like to upgrade the
+  pinned version of pi for pi-workbench to be the currently installed version, 1.0."
+  Authorized an isolated CLM trial and the Pi 1.0.0 dependency upgrade, rather than
+  implementation of the proposed `thread_memory` tool. This applies I08 and I09
+  while retaining I02, I03, I05, and I14. The assistant selected an opt-in launcher
+  command with pinned upstream CLM 1.0.0 as a reversible mechanism. Global adoption
+  and behavioral acceptance remain separate user choices. See
+  [decision 003](../decisions/003-clm-trial.md).
+
+## Version 4: default claude-bridge extension
+
+- **C13, default provider extension:** "I want this extension to be there by
+  default (in all profiles)" (pi-claude-bridge). Default-load the pinned
+  `npm:pi-claude-bridge` extension in every Workbench launch and declare it in
+  default profile settings, rather than offering it as an opt-in trial. This
+  applies I08 while retaining I02 and I14. Backfill existing trial profiles on
+  prepare. See [decision 004](../decisions/004-claude-bridge-default.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

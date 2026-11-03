@@ -1,8 +1,9 @@
 # Current intent
 
-Version: 2. Status: confirmed substance and explicit user directions, including
-approved native instruction delivery and whole-profile installation. Wording and
-remaining implementation choices stay open to review.
+Version: 4. Status: confirmed substance and explicit user directions, including
+approved native instruction delivery, whole-profile installation, a CLM trial,
+and a default claude-bridge extension. Wording and remaining implementation
+choices stay open to review.
 
 ## Outcome
 
@@ -99,6 +100,24 @@ The package name, policy wording, and first two skills remain draft choices. See
 [native-profile decision](../decisions/002-native-profiles.md), earlier
 [foundation decision](../decisions/001-foundation.md), and [release scope](../v0.1.md).
 Approval of this implementation plan remains distinct from final release acceptance.
+
+### CLM experiment on Pi 1.0
+
+The user chose to try CLM and upgrade the pinned Pi version to the installed 1.0.0
+(C12). Provide an opt-in isolated trial of the existing CLM extension, not the
+proposed `thread_memory` tool. Ordinary launches and global configuration stay
+unchanged. Direct context editing is an experiment under I08 and I09; preserving
+user intent under I02, I03, and I05 remains required. Default adoption and behavioral
+acceptance are not implied. See [decision 003](../decisions/003-clm-trial.md).
+
+### Default claude-bridge extension on Pi 1.0
+
+The user chose pi-claude-bridge as a default provider extension in every profile
+(C13). Every Workbench launch loads the pinned `npm:pi-claude-bridge` extension
+explicitly, default settings declare the same package for ordinary installed-profile
+runs, and preparing the local profile backfills it into existing settings. This is
+default adoption, unlike the opt-in CLM trial. See
+[decision 004](../decisions/004-claude-bridge-default.md).
 
 ## Updating this record
 
