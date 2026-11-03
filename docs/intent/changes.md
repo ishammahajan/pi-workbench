@@ -87,6 +87,16 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   applies I08 while retaining I02 and I14. Backfill existing trial profiles on
   prepare. See [decision 004](../decisions/004-claude-bridge-default.md).
 
+## Version 5: intent-based tool guidance
+
+- **C14, tool selection:** "Workbench should add very basic guidance into the system
+  prompt to use pi's 4 basic tools based on the LLM's current intension. For example:
+  The LLM should always use pi's built-in edit tool when it intends to edit any code
+  or documentation in the current workspace."
+  Added a short tool-use section to `APPEND_SYSTEM.md` mapping intents to `read`,
+  `edit`, `write`, and `bash`. This narrows the v0.1 deferral of tool mechanisms to
+  Pi and applies I08 and I10. The wording remains a draft for review.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

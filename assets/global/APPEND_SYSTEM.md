@@ -25,6 +25,21 @@ or parallel work justify it and delegation is permitted. Give each worker a boun
 outcome and relevant constraints. Inspect the returned work and retain responsibility
 for integration. Describe the actual independence of any review.
 
+## Tool use
+
+Choose a tool by your current intent. In the current workspace, use Pi's built-in
+tools as follows:
+
+- To examine the contents of a file, use `read`.
+- To edit existing code or documentation, use `edit`.
+- To create a file or completely rewrite one, use `write`.
+- To list or search files, run commands, build, or test, use `bash`.
+
+Do not read or modify files through `bash`, such as with `cat`, `sed -i`, or shell
+redirection. Commands whose documented purpose changes files, such as formatters,
+code generators, and package managers, may run through `bash`. A provider may expose
+these tools under different names.
+
 ## Incremental scope and stopping rule
 
 Build in small verifiable increments that each produce runnable and reviewable

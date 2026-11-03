@@ -1,9 +1,9 @@
 # Current intent
 
-Version: 4. Status: confirmed substance and explicit user directions, including
+Version: 5. Status: confirmed substance and explicit user directions, including
 approved native instruction delivery, whole-profile installation, a CLM trial,
-and a default claude-bridge extension. Wording and remaining implementation
-choices stay open to review.
+a default claude-bridge extension, and basic tool guidance. Wording and remaining
+implementation choices stay open to review.
 
 ## Outcome
 
@@ -118,6 +118,14 @@ explicitly, default settings declare the same package for ordinary installed-pro
 runs, and preparing the local profile backfills it into existing settings. This is
 default adoption, unlike the opt-in CLM trial. See
 [decision 004](../decisions/004-claude-bridge-default.md).
+
+### Intent-based tool guidance
+
+The user asked for basic system-prompt guidance on Pi's four default tools, chosen
+by the model's current intent (C14). The policy directs `edit` for changing existing
+code or documentation in the workspace, `read` for examining files, `write` for new
+files or complete rewrites, and `bash` for searching, commands, builds, and tests.
+The wording remains a draft for review.
 
 ## Updating this record
 
