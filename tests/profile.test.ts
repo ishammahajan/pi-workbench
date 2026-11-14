@@ -133,3 +133,25 @@ test("CLM launch keeps the default bridge and adds the pinned package", () => {
 		launchOptions("/trial", ["-e", "other"], {}, { clm: true }),
 	);
 });
+
+test("launch loads personal extensions from the profile", (t) => {
+	const { directory } = fixture(t);
+	const profile = path.join(directory, "agent");
+	const extensions = path.join(profile, "extensions");
+	fs.mkdirSync(path.join(extensions, "multi"), { recursive: true });
+	fs.mkdirSync(path.join(extensions, "empty"));
+	fs.writeFileSync(path.join(extensions, "multi", "index.ts"), "");
+	fs.writeFileSync(path.join(extensions, "single.ts"), "");
+	fs.writeFileSync(path.join(extensions, "notes.md"), "");
+	const result = launchOptions(profile, [], {}, { clm: true });
+	const selections = result.args.flatMap((arg, index) =>
+		arg === "--extension" ? [result.args[index + 1]] : [],
+	);
+	assert.deepEqual(selections, [
+		claudeBridgePackage,
+		clmPackage,
+		path.join(extensions, "multi"),
+		path.join(extensions, "single.ts"),
+	]);
+	assert.ok(result.args.includes("--no-extensions"));
+});

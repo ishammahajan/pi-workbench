@@ -54,6 +54,8 @@ using the local profile before refreshing its resources.
 The launcher disables automatic extension, skill, prompt-template, and theme discovery,
 ignores project `.pi` configuration, and explicitly loads the default
 `npm:pi-claude-bridge@0.9.2` extension alongside the two Workbench skills.
+It also loads personal extensions in the profile's `extensions/` directory: direct
+`.ts` or `.js` files and subdirectories with an `index.ts` or `index.js`.
 The same package is declared in the default settings, so ordinary `pi` runs using an
 installed profile load it through normal package resolution as well.
 This also excludes shared `~/.agents/skills`. Project and ancestor `AGENTS.md` files

@@ -97,6 +97,14 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   `edit`, `write`, and `bash`. This narrows the v0.1 deferral of tool mechanisms to
   Pi and applies I08 and I10. The wording remains a draft for review.
 
+## Version 6: personal profile extensions
+
+- **C15, profile extensions:** The user asked for a turn-end hook in the
+  Workbench profile that runs `ytf off`, then chose "Option 1": change the
+  launcher to load extensions from `<profile>/extensions/` explicitly while keeping
+  `--no-extensions` for everything else. This applies I08 while retaining I02 and
+  I14. See [decision 005](../decisions/005-profile-extensions.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

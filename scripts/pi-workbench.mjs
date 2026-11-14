@@ -150,6 +150,29 @@ function checkRunArguments(args) {
 	}
 }
 
+/** Personal extensions in the profile, selected by Pi's discovery rule.
+ * @param {string} profile @returns {string[]}
+ */
+export function profileExtensions(profile) {
+	const directory = path.join(profile, "extensions");
+	if (!fs.existsSync(directory)) return [];
+	return fs
+		.readdirSync(directory, { withFileTypes: true })
+		.flatMap((entry) => {
+			const entryPath = path.join(directory, entry.name);
+			if (entry.isFile() && /\.(ts|js)$/.test(entry.name)) return [entryPath];
+			if (
+				entry.isDirectory() &&
+				["index.ts", "index.js"].some((name) =>
+					fs.existsSync(path.join(entryPath, name)),
+				)
+			)
+				return [entryPath];
+			return [];
+		})
+		.sort();
+}
+
 /** @param {string} profile @param {string[]} args @param {NodeJS.ProcessEnv} [env]
  * @param {{ clm?: boolean }} [options]
  */
@@ -177,6 +200,10 @@ export function launchOptions(profile, args, env = process.env, options = {}) {
 			"--extension",
 			claudeBridgePackage,
 			...(options.clm ? ["--extension", clmPackage] : []),
+			...profileExtensions(profile).flatMap((extension) => [
+				"--extension",
+				extension,
+			]),
 			...skillNames.flatMap((name) => [
 				"--skill",
 				path.join(profile, "skills", name),

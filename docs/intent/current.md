@@ -1,8 +1,9 @@
 # Current intent
 
-Version: 5. Status: confirmed substance and explicit user directions, including
+Version: 6. Status: confirmed substance and explicit user directions, including
 approved native instruction delivery, whole-profile installation, a CLM trial,
-a default claude-bridge extension, and basic tool guidance. Wording and remaining
+a default claude-bridge extension, basic tool guidance, and personal profile
+extensions. Wording and remaining
 implementation choices stay open to review.
 
 ## Outcome
@@ -126,6 +127,12 @@ by the model's current intent (C14). The policy directs `edit` for changing exis
 code or documentation in the workspace, `read` for examining files, `write` for new
 files or complete rewrites, and `bash` for searching, commands, builds, and tests.
 The wording remains a draft for review.
+
+### Personal profile extensions
+
+The user chose to have every Workbench launch load personal extensions from the
+profile's `extensions/` directory (C15). Automatic discovery of other extensions stays
+disabled. See [decision 005](../decisions/005-profile-extensions.md).
 
 ## Updating this record
 
