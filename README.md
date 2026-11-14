@@ -22,7 +22,7 @@ considered when authoring the instructions.
 
 ## Run locally first
 
-Use Pi 1.0.0 on `PATH` and Node.js 22.19 or newer. From this repository:
+Use Pi 1.5.2 on `PATH` and Node.js 22.19 or newer. From this repository:
 
 ```sh
 node scripts/pi-workbench.mjs
@@ -53,7 +53,7 @@ using the local profile before refreshing its resources.
 
 The launcher disables automatic extension, skill, prompt-template, and theme discovery,
 ignores project `.pi` configuration, and explicitly loads the default
-`npm:pi-claude-bridge@0.9.2` extension alongside the two Workbench skills.
+`npm:pi-claude-bridge@0.12.0` extension alongside the two Workbench skills.
 It also loads personal extensions in the profile's `extensions/` directory: direct
 `.ts` or `.js` files and subdirectories with an `index.ts` or `index.js`.
 The same package is declared in the default settings, so ordinary `pi` runs using an

@@ -105,6 +105,15 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   `--no-extensions` for everything else. This applies I08 while retaining I02 and
   I14. See [decision 005](../decisions/005-profile-extensions.md).
 
+## Version 7: extension upgrade
+
+- **C16, latest extensions:** "Upgrade the extensions to the latest versions."
+  pi-claude-bridge moved from 0.9.2 to 0.12.0. CLM 1.0.0 was already the latest.
+  Bridge 0.12.0 needs Pi 1.5.1 or newer, so the user upgraded global Pi to 1.5.2
+  and the development Pi pin moved from 1.0.0 to 1.5.2, consistent with C12's
+  match to the installed version. See
+  [decision 004](../decisions/004-claude-bridge-default.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

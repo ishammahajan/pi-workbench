@@ -14,7 +14,7 @@ import { prepareProfile } from "../scripts/pi-workbench.mjs";
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 
-test("Pi 1.0 loads CLM explicitly in an isolated profile with native instructions", async (t) => {
+test("Pi loads CLM explicitly in an isolated profile with native instructions", async (t) => {
 	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-workbench-clm-"));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const root = path.join(directory, "checkout");

@@ -10,7 +10,7 @@ const checkout = fileURLToPath(new URL("../", import.meta.url));
 const skillNames = ["design-solution", "review-work"];
 const instructionNames = ["AGENTS.md", "APPEND_SYSTEM.md"];
 export const clmPackage = "npm:@lolipopshock/pi-clm@1.0.0";
-export const claudeBridgePackage = "npm:pi-claude-bridge@0.9.2";
+export const claudeBridgePackage = "npm:pi-claude-bridge@0.12.0";
 const claudeBridgePrefix = "npm:pi-claude-bridge";
 
 /** @param {unknown} packages */

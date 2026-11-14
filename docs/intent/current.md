@@ -1,6 +1,6 @@
 # Current intent
 
-Version: 6. Status: confirmed substance and explicit user directions, including
+Version: 7. Status: confirmed substance and explicit user directions, including
 approved native instruction delivery, whole-profile installation, a CLM trial,
 a default claude-bridge extension, basic tool guidance, and personal profile
 extensions. Wording and remaining
@@ -114,7 +114,8 @@ acceptance are not implied. See [decision 003](../decisions/003-clm-trial.md).
 ### Default claude-bridge extension on Pi 1.0
 
 The user chose pi-claude-bridge as a default provider extension in every profile
-(C13). Every Workbench launch loads the pinned `npm:pi-claude-bridge` extension
+(C13), now pinned to the latest release on Pi 1.5.2 (C16). Every Workbench launch
+loads the pinned `npm:pi-claude-bridge` extension
 explicitly, default settings declare the same package for ordinary installed-profile
 runs, and preparing the local profile backfills it into existing settings. This is
 default adoption, unlike the opt-in CLM trial. See

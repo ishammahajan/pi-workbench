@@ -14,7 +14,7 @@ import { claudeBridgePackage, prepareProfile } from "../scripts/pi-workbench.mjs
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 
-test("Pi 1.0 loads the default claude bridge explicitly with zero errors", async (t) => {
+test("Pi loads the default claude bridge explicitly with zero errors", async (t) => {
 	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-workbench-bridge-"));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const root = path.join(directory, "checkout");
