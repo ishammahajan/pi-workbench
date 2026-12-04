@@ -1,5 +1,8 @@
 {
   "defaultProjectTrust": "never",
   "skills": ["!~/.agents/skills/**"],
-  "packages": ["npm:pi-claude-bridge@0.12.0"]
+  "packages": [
+    "git:github.com/earendil-works/pi-claude-code@d5b5e04c314d3452d357174d16d10dda34daa2d2",
+    "npm:pi-web-access@0.48.0"
+  ]
 }

@@ -2,6 +2,8 @@
 
 ## CLM trial on Pi 1.0.0
 
+Historical: the `clm` command and its loading test were removed (C27).
+
 Review type: author self-review. Environment: Linux, Node.js 24.11.1, Pi 1.0.0,
 TypeScript 5.9.3, and `@lolipopshock/pi-clm` 1.0.0.
 

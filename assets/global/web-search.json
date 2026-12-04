@@ -1,0 +1,25 @@
+{
+  "provider": "exa",
+  "webSearch": { "allowedProviders": ["exa"] },
+  "tools": {
+    "webSearch": { "enabled": true },
+    "fetchContent": { "enabled": true },
+    "getSearchContent": { "enabled": true },
+    "sourceCheck": { "enabled": false }
+  },
+  "toolActivation": "eager",
+  "workflow": "none",
+  "commands": {
+    "websearch": { "enabled": false },
+    "curator": { "enabled": false },
+    "search": { "enabled": false },
+    "google-account": { "enabled": false }
+  },
+  "fetch": { "defaultMode": "readable", "allowedModes": ["readable"] },
+  "pdf": { "provider": "unpdf" },
+  "image": { "enabled": false },
+  "youtube": { "enabled": false },
+  "video": { "enabled": false },
+  "githubClone": { "enabled": false },
+  "githubPrIssue": { "enabled": false }
+}

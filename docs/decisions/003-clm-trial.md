@@ -1,6 +1,9 @@
 # 003: Opt-in CLM trial on Pi 1.0
 
-Status: user-requested trial. Default adoption and behavioral acceptance remain open.
+Status: withdrawn. C27 in the [intent history](../intent/changes.md) removed the `clm`
+launcher command, its pinned package, and its loading test. The record below is kept
+for its rationale. Workbench now bundles the patched CLM instead; see
+[decision 009](009-bundled-clm.md).
 
 Authority: C12 in the [intent history](../intent/changes.md). The user chose to try
 CLM rather than implement the proposed `thread_memory` tool, and requested that
@@ -12,6 +15,9 @@ Pin development Pi to 1.0.0 and `@lolipopshock/pi-clm` to 1.0.0. Add a `clm` lau
 command that prepares the existing isolated profile and explicitly supplies
 `--extension npm:@lolipopshock/pi-clm@1.0.0`. Keep `--no-extensions` and the other
 resource-isolation flags. Ordinary `run` stays unchanged.
+
+Before withdrawal, the pin moved to 1.1.0, tagged on GitHub but not published to npm,
+as `git:github.com/lolipopshock/pi-clm@d7ab949`.
 
 Use Pi's native package resolution, not a vendored copy or Workbench-specific
 context manager. The CLM development dependency supports a repeatable offline

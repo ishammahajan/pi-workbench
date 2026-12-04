@@ -114,6 +114,138 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   match to the installed version. See
   [decision 004](../decisions/004-claude-bridge-default.md).
 
+## Version 8: keep Pi's program during installation
+
+- **C17, installer removed Pi:** "Installing the profile using `replace` and
+  `node scripts/pi-workbench.mjs install` seems to remove pi from my syste[m]"
+  Pi's installer had placed Pi itself in `~/.pi/agent`, which installation replaces.
+  Of three offered remedies, the user chose "Carry them over": when
+  `install/managed-install.json` marks Pi's managed installation, copy `bin/` and
+  `install/` into the new profile; the backup stays complete. This refines I14 and
+  applies I08. The user also chose "Correct the README" rather than restoring the
+  staging that commit `757a6b1` removed, keeping the simpler installer. See
+  [decision 002](../decisions/002-native-profiles.md).
+
+## Version 9: annotate extension on Pi 1.7.0
+
+- **C18, annotate the last turn:** The user asked for an extension that opens an
+  independent, non-floating browser window at the end of each agent turn to quote and
+  comment on parts of it while replying, "just like claude code". They chose automatic
+  opening, sending from the browser, annotating text only while showing tool output and
+  thinking, and keeping it in this repository. They approved bumping development Pi
+  from 1.5.2 to their installed 1.7.0, consistent with C12 and C16. This applies I08.
+  See [decision 006](../decisions/006-annotate-extension.md).
+
+## Version 10: floating annotate window with keyboard control
+
+- **C19, annotate window and blocks:** The user revised C18: the window floats when
+  spawned, "similar to how we do it in `~/dev/projects/youtube-fuel`", is spawned when
+  a turn ends, and disappears after a response. Commenting on a selection moves focus to
+  the comment. Each block of text gets its own comment button, and the keyboard selects
+  blocks: the first block starts selected with a border, `j`/`k` move, `l` comments,
+  and Enter in the comment returns to the blocks. The user then chose a niri window
+  rule, included from their niri configuration like `ytfloat.kdl`, over the first IPC
+  implementation, which tiled the window briefly. They accepted blocks as top-level
+  Markdown elements, with headings separate and "all pointers being their own blocks",
+  so every list item at any depth is a block. Closing the window when the agent starts
+  from a terminal reply remains provisional. See
+  [decision 006](../decisions/006-annotate-extension.md).
+- **C20, reply key and separator:** `h` moves to the general reply, and Enter there
+  returns to the blocks, "similar to the usual select with j/k and l". A `---` rule
+  separates the comments from the general reply. Shift+Enter adds a line in the reply,
+  as in comments.
+- **C21, inspect thinking and tools:** `j`/`k` also select thinking and tool blocks,
+  `l` opens and closes them, and `J`/`K` move between text blocks only. Moving keeps
+  the selected block "at least a little bit inside the page", like Vim's `C-d` and
+  `C-u`. The user confirmed that an opened block stays open when `j` or `k` moves on
+  and that the first text block starts selected; the margin is a fifth of the view
+  height. The user updates their global profile copy during development.
+- **C22, Deepgram dictation:** `L` dictates a comment and `H` the general reply, with
+  live Deepgram Nova-3 transcription, `L` again to stop and Esc to cancel. The user
+  declined LLM cleanup: "it's fine if we use only Deepgram transcription." The key
+  comes from the environment, then a `.env` in the Pi profile directory. The user asked
+  for a library to read it, then accepted Node's built-in `util.parseEnv`, because an
+  npm package would need an install step in every profile copy, and parsing keeps the
+  key out of `process.env` and the agent's child processes. The side panel also stops
+  squeezing the reply field when there are many comments. After trying it, the user
+  found Claude's dictation better, notably for Hinglish and for random capitals after
+  pauses. Dictation now requests `language=multi`, which Deepgram documents as
+  covering Hindi with key terms still supported, and lowercases a segment's first word
+  unless the previous segment ended a sentence. The segment pause is unchanged. The
+  user will compare it with Claude before deciding on anything further.
+
+## Version 11: Claude Code provider from Pi's authors
+
+- **C23, replace the bridge:** In a CLM session through pi-claude-bridge, the model
+  received budget notes but never edited its context. The session showed that CLM's
+  protocol and steering, added by replacing the system prompt in `before_agent_start`,
+  were dropped by the bridge. Offered a run without the bridge or Earendil's
+  pi-claude-code, the user said: "Let's replace our bridge extension with this one"
+  and "No, let's just switch up entirely, and reconsider our decision. Let's use the
+  claude extension from the creators of pi!" This revises C13 and C16; the default
+  provider mechanism stays. It applies I08 while retaining I02 and I14. See
+  [decision 007](../decisions/007-claude-code-provider.md).
+
+## Version 12: Annotate window beside the terminal
+
+- **C24, tiled window and notification:** The user wrote: "instead of a floating
+  window, I would prefer a tiled normal window that pops up next to the terminal
+  running the session, and I get a notification that the agent has finished. If I want
+  to then, I can press a hotkey to focus the workspace and window of the annotate
+  window." This revises C19's floating window. The selected block's scroll margin
+  grows from a fifth to 40% of the view, and the window opens at 90% of the screen
+  width. The user found Deepgram dictation poor and asked for better approaches from
+  published sources. Of the options found, the user chose tuning Deepgram: 100 ms
+  endpointing and English and Hindi language hints, as Deepgram recommends for
+  code-switching. The user rejected transcribing after stop as not good enough,
+  because Claude Code's live dictation already does what they want. They liked
+  Mistral's Voxtral in its web interface and agreed to use it if the API key has free
+  usage, but the key returned HTTP 402 `billing_no_api_budget_configured` for the
+  realtime model, so Voxtral waits until the account has an API budget.
+
+## Version 13: Web access
+
+- **C25, search and read the web:** The user asked to install nicobailon's
+  pi-web-access because it is the most used, while keeping only needed features: "I
+  just want to have the model have a tool ... to query the internet and find results
+  ... And, also, ... directly fetch the contents". Unused code staying installed is
+  "fine as long as my context window doesn't get polluted." The user approved three
+  tools (`web_search`, `fetch_content`, `get_search_content`), eager loading, and the
+  30,000-character page limit. This applies I08 within the simplicity of I07. See
+  [decision 008](../decisions/008-web-access.md).
+
+## Version 14: Update in place
+
+- **C26, upgrade without replacement:** Adopting one new package through `install`
+  would have replaced the global profile and left its sessions in a backup. The user
+  wrote: "I don't want to reinstall the entire profile just to upgrade one package -
+  since I lose all my current sessions if we just replace the agent directory." They
+  approved an `update` command that refreshes an installed profile in place. This
+  revises I14: whole-profile replacement remains for first adoption, and later
+  upgrades keep the installed profile's data. It retains I02 and I08. The user also
+  had the nine old `~/.pi/agent.backup-*` directories deleted.
+
+## Version 15: CLM launcher removed
+
+- **C27, remove the trial command:** CLM 1.1.0 needed a local patch: notes made from
+  incomplete tool calls replayed the model's thinking as text, and the Anthropic API
+  refused the next request. The user declined an upstream pull request and asked to
+  remove the `clm` launcher: "We don't need it since it is incorporated into
+  Workbench proper (I think)." Workbench does not declare CLM; the user's global
+  profile loads the patched checkout at `~/dev/utils/pi-clm` directly. This withdraws
+  the C12 trial mechanism ([decision 003](../decisions/003-clm-trial.md)), not the
+  experiment with direct context editing under I08 and I09.
+
+## Version 16: CLM bundled
+
+- **C28, declare CLM in Workbench:** Workbench had not declared CLM after C27, so the
+  launcher's trial profile ran without it. The user asked: "Why don't we change the
+  repository directory to a subfolder here and commit it?" The patched clone is now
+  `packages/pi-clm/`, with its history, and every prepared profile loads it. Profile
+  settings no longer declare CLM separately. See
+  [decision 009](../decisions/009-bundled-clm.md). This supersedes the C27 statement
+  that Workbench does not declare CLM.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

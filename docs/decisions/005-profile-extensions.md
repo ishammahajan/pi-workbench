@@ -11,8 +11,7 @@ extensions from the profile rather than pass them by hand.
 Export `profileExtensions(profile)` from the launcher. It lists
 `<profile>/extensions/` with Pi's discovery rule: direct `.ts` or `.js` files and
 subdirectories containing `index.ts` or `index.js`. Each launch passes them as
-explicit `--extension` paths after the claude-bridge package and, for `clm`, the CLM
-package. A missing directory selects nothing. `--no-extensions` stays, so settings
+explicit `--extension` paths after the default packages. A missing directory selects nothing. `--no-extensions` stays, so settings
 `extensions` entries, project `.pi/extensions/`, and built-in extensions remain off.
 
 Reason: `--no-extensions` disables discovered and configured extensions, and the

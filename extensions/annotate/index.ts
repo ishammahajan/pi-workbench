@@ -1,0 +1,315 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type Dictation, keyName, readKey, startDictation } from "./dictate.ts";
+import {
+	type AnnotateServer,
+	type DictateRequest,
+	type PageState,
+	type ReplyRequest,
+	type ReplyResult,
+	startServer,
+} from "./server.ts";
+import { formatReply, hasText, lastTurn, type Turn } from "./turn.ts";
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const chromeProfile = path.join(
+	process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"),
+	"pi-annotate",
+	"chrome",
+);
+/** A page that has not connected this long after launch counts as not opening. */
+const launchGraceMs = 10_000;
+
+interface NiriWindow {
+	id: number;
+	title?: string;
+	pid?: number;
+	workspace_id?: number;
+	is_focused?: boolean;
+}
+
+interface NiriWorkspace {
+	id: number;
+	idx: number;
+	output?: string;
+}
+
+/** Process IDs of this process's ancestors, read from Linux's `/proc`. */
+function ancestors(): Set<number> {
+	const pids = new Set<number>();
+	let pid = process.ppid;
+	while (pid > 1 && !pids.has(pid)) {
+		pids.add(pid);
+		try {
+			const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+			// The command name may contain spaces, so fields are counted after its closing parenthesis.
+			pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+		} catch {
+			break;
+		}
+	}
+	return pids;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Annotate the last agent turn in a browser window and reply from there. */
+export default function annotate(pi: ExtensionAPI) {
+	let auto = true;
+	let server: Promise<AnnotateServer> | undefined;
+	let context: ExtensionContext | undefined;
+	let turn: Turn | undefined;
+	let launchedAt = 0;
+	let dictation: Dictation | undefined;
+	/** The niri window of the terminal running this session, seen when a prompt is submitted. */
+	let terminalWindow: number | undefined;
+	let notification: ChildProcess | undefined;
+	// Distinguishes this session's window from others for compositor focus.
+	const tag = randomBytes(2).toString("hex");
+
+	function title(ctx: ExtensionContext): string {
+		const name = pi.getSessionName() || path.basename(ctx.cwd);
+		return `Pi annotate · ${name} · ${tag}`;
+	}
+
+	function ensureServer(): Promise<AnnotateServer> {
+		server ??= startServer({ root, onReply, onDictate, onDisconnect: cancelDictation }).catch((error) => {
+			server = undefined;
+			throw error;
+		});
+		return server;
+	}
+
+	function insertInEditor(ctx: ExtensionContext, text: string) {
+		const draft = ctx.ui.getEditorText();
+		ctx.ui.setEditorText(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text);
+	}
+
+	/** Live transcription for the page; the transcript streams back as `dictation` events. */
+	/** End dictation silently: the page cancelled it, replaced it, or is gone. */
+	function cancelDictation() {
+		const cancelled = dictation;
+		dictation = undefined;
+		cancelled?.cancel();
+	}
+
+	function onDictate(request: DictateRequest): ReplyResult {
+		if (request.action === "stop") dictation?.stop();
+		if (request.action === "cancel") cancelDictation();
+		if (request.action !== "start") return { status: 200, message: "" };
+		const key = readKey(getAgentDir());
+		if (!key)
+			return { status: 503, message: `Set ${keyName} in the environment or in ${path.join(getAgentDir(), ".env")}.` };
+		cancelDictation();
+		const emit = (data: unknown) => server?.then((page) => page.emit("dictation", data));
+		const current: Dictation = startDictation({
+			key,
+			keyterms: request.keyterms,
+			onText: (text) => emit({ text }),
+			onEnd: (error) => {
+				if (dictation !== current) return;
+				dictation = undefined;
+				emit({ done: true, error });
+			},
+		});
+		dictation = current;
+		return { status: 200, message: "Listening." };
+	}
+
+	function onReply(request: ReplyRequest): ReplyResult {
+		const ctx = context;
+		if (!ctx) return { status: 503, message: "Pi is not ready." };
+		if (!turn || request.turnId !== turn.id)
+			return { status: 409, message: "This turn already has a reply." };
+		const text = formatReply(request.annotations, request.reply);
+		if (!text) return { status: 400, message: "Nothing to send." };
+		if (request.action === "editor") {
+			insertInEditor(ctx, text);
+			return { status: 200, message: "Placed in Pi's editor." };
+		}
+		if (!ctx.isIdle()) {
+			insertInEditor(ctx, text);
+			ctx.ui.notify("Annotated reply placed in the editor because Pi is busy.", "info");
+			return { status: 202, message: "Pi is busy, so the reply was placed in its editor." };
+		}
+		turn = undefined;
+		pi.sendUserMessage(text);
+		return { status: 200, message: "Sent." };
+	}
+
+	function launch(url: string, ctx: ExtensionContext) {
+		const fail = (error: Error) =>
+			ctx.ui.notify(`Annotate could not open a browser: ${error.message}. Open ${url}`, "warning");
+		const detached = (command: string, args: string[], onError: (error: Error) => void) => {
+			const child = spawn(command, args, { detached: true, stdio: "ignore" });
+			child.on("error", onError);
+			child.unref();
+		};
+		launchedAt = Date.now();
+		const custom = process.env.PI_ANNOTATE_BROWSER;
+		if (custom) return detached(custom, [url], fail);
+		fs.mkdirSync(chromeProfile, { recursive: true });
+		const args = [
+			`--user-data-dir=${chromeProfile}`,
+			`--app=${url}`,
+			"--no-first-run",
+			"--no-default-browser-check",
+			...(process.env.WAYLAND_DISPLAY ? ["--ozone-platform=wayland"] : []),
+		];
+		detached("google-chrome-stable", args, () => detached("xdg-open", [url], fail));
+	}
+
+	/** Query niri, when it is the compositor. */
+	async function niri<T>(what: "windows" | "workspaces"): Promise<T | undefined> {
+		if (!process.env.NIRI_SOCKET) return undefined;
+		const result = await pi.exec("niri", ["msg", "-j", what], { timeout: 2000 });
+		return result.code === 0 ? (JSON.parse(result.stdout) as T) : undefined;
+	}
+
+	const niriAction = (...args: string[]) => pi.exec("niri", ["msg", "action", ...args], { timeout: 2000 });
+
+	/** Remember the focused window when it belongs to this session's terminal. */
+	async function rememberTerminal() {
+		const focused = (await niri<NiriWindow[]>("windows"))?.find((window) => window.is_focused);
+		if (focused?.pid && ancestors().has(focused.pid)) terminalWindow = focused.id;
+	}
+
+	async function findWindow(windowTitle: string): Promise<NiriWindow | undefined> {
+		return (await niri<NiriWindow[]>("windows"))?.find((window) => window.title === windowTitle);
+	}
+
+	async function focus(windowTitle: string) {
+		const window = await findWindow(windowTitle);
+		if (window) await niriAction("focus-window", "--id", String(window.id));
+	}
+
+	/**
+	 * Move a new window, which niri opens unfocused on the current workspace, to the
+	 * terminal's workspace, then mark it urgent for the focus hotkey.
+	 */
+	async function place(windowTitle: string) {
+		let window: NiriWindow | undefined;
+		for (let attempt = 0; attempt < 20 && !window; attempt++) {
+			window = await findWindow(windowTitle);
+			if (!window) await sleep(500);
+		}
+		if (!window) return;
+		const terminal = (await niri<NiriWindow[]>("windows"))?.find((candidate) => candidate.id === terminalWindow);
+		if (terminal && terminal.workspace_id !== window.workspace_id) {
+			const workspaces = (await niri<NiriWorkspace[]>("workspaces")) ?? [];
+			const target = workspaces.find((workspace) => workspace.id === terminal.workspace_id);
+			const current = workspaces.find((workspace) => workspace.id === window.workspace_id);
+			// A workspace index refers to the window's own monitor, so other monitors are left alone.
+			if (target && target.output === current?.output)
+				await niriAction("move-window-to-workspace", "--window-id", String(window.id), "--focus", "false", String(target.idx));
+		}
+		await niriAction("set-window-urgent", "--id", String(window.id));
+	}
+
+	/** Desktop notification whose Open action focuses the window. */
+	function notifyFinished(ctx: ExtensionContext, windowTitle: string) {
+		notification?.kill();
+		const name = pi.getSessionName() || path.basename(ctx.cwd);
+		const child = spawn("notify-send", ["--app-name=Pi", "--action=open=Open annotate", "Pi finished", name], {
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		notification = child;
+		child.on("error", () => {});
+		child.on("exit", () => {
+			if (notification === child) notification = undefined;
+		});
+		child.stdout?.on("data", (data: Buffer) => {
+			if (data.toString().trim() === "open") focus(windowTitle).catch(() => {});
+		});
+		child.unref();
+	}
+
+	/** Show the turn. `raise` focuses the window; otherwise it opens unfocused with a notification. */
+	async function show(ctx: ExtensionContext, state: PageState, raise: boolean) {
+		const page = await ensureServer();
+		page.publish(state);
+		if (!raise) notifyFinished(ctx, state.title);
+		if (page.clients() > 0) {
+			if (raise) await focus(state.title).catch(() => {});
+			return;
+		}
+		if (Date.now() - launchedAt <= launchGraceMs) return;
+		launch(page.url, ctx);
+		await place(state.title).catch(() => {});
+		if (raise) await focus(state.title).catch(() => {});
+	}
+
+	pi.on("session_start", async (_event, ctx) => {
+		context = ctx;
+		await rememberTerminal().catch(() => {});
+	});
+
+	pi.on("agent_start", async (_event, ctx) => {
+		turn = undefined;
+		notification?.kill();
+		// A prompt submitted in the terminal leaves it focused; a reply from the page does not.
+		await rememberTerminal().catch(() => {});
+		// The page closes itself while the agent works, so the next turn opens a new window.
+		launchedAt = 0;
+		if (server) (await server).publish({ state: "working", title: title(ctx) });
+	});
+
+	pi.on("agent_settled", async (event, ctx) => {
+		context = ctx;
+		if (!ctx.hasUI) return;
+		const latest = lastTurn(ctx.sessionManager.getBranch());
+		if (!hasText(latest)) return;
+		turn = latest;
+		const state: PageState = { state: "turn", title: title(ctx), turn: latest };
+		try {
+			if (auto && !event.aborted) await show(ctx, state, false);
+			else if (server) (await server).publish(state);
+		} catch (error) {
+			ctx.ui.notify(`Annotate failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+		}
+	});
+
+	pi.on("session_shutdown", async () => {
+		cancelDictation();
+		notification?.kill();
+		const closing = server;
+		server = undefined;
+		context = undefined;
+		turn = undefined;
+		if (closing) await (await closing).close();
+	});
+
+	pi.registerCommand("annotate", {
+		description: "Annotate the last agent turn in a browser window; `auto on|off` sets opening after each turn",
+		getArgumentCompletions: (prefix) => {
+			const items = ["auto on", "auto off"].filter((value) => value.startsWith(prefix));
+			return items.length ? items.map((value) => ({ value, label: value })) : null;
+		},
+		handler: async (args, ctx) => {
+			context = ctx;
+			const words = args.trim().split(/\s+/).filter(Boolean);
+			if (words[0] === "auto") {
+				if (words[1] === "on" || words[1] === "off") auto = words[1] === "on";
+				ctx.ui.notify(`Annotate opens after each turn: ${auto ? "on" : "off"}.`, "info");
+				return;
+			}
+			if (words.length) {
+				ctx.ui.notify("Usage: /annotate [auto on|off]", "warning");
+				return;
+			}
+			const latest = lastTurn(ctx.sessionManager.getBranch());
+			if (!hasText(latest)) {
+				ctx.ui.notify("The last turn has no text to annotate.", "warning");
+				return;
+			}
+			turn = latest;
+			launchedAt = 0;
+			await show(ctx, { state: "turn", title: title(ctx), turn: latest }, true);
+		},
+	});
+}

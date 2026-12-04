@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Pi annotate</title>
+		<link rel="stylesheet" href="page.css">
+		<script type="module" src="page.js"></script>
+	</head>
+	<body>
+		<main>
+			<article id="turn" aria-label="Last agent turn" tabindex="-1">
+				<p class="placeholder">Connecting to Pi…</p>
+			</article>
+			<aside aria-label="Reply">
+				<p id="status" role="status">Connecting…</p>
+				<h2>Comments</h2>
+				<p id="hint">Select text and choose <b>Comment</b>, or use a block's <b>+</b> button.
+					Keys: <kbd>j</kbd>/<kbd>k</kbd> move between blocks, <kbd>J</kbd>/<kbd>K</kbd>
+					between text blocks, <kbd>l</kbd> comments or opens thinking and tools,
+					<kbd>h</kbd> goes to the reply, <kbd>Enter</kbd> returns to the blocks.</p>
+				<ol id="annotations"></ol>
+				<label for="reply">Reply</label>
+				<textarea id="reply" rows="6" placeholder="General reply (optional)"></textarea>
+				<div class="actions">
+					<button id="to-editor" type="button">To editor</button>
+					<button id="send" type="button" class="primary" title="Ctrl+Enter">Send</button>
+				</div>
+				<p id="result" role="alert"></p>
+			</aside>
+		</main>
+		<button id="comment" type="button" hidden>Comment</button>
+	</body>
+</html>

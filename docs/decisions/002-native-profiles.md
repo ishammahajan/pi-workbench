@@ -40,28 +40,63 @@ and default project trust to `never` for ordinary Pi after adoption.
 
 ## Explicit whole-directory installation
 
-`install` validates the existing trial profile, displays the destination, and requires
-interactive confirmation. It stages a full copy, renames the previous global directory
-to a uniquely named sibling backup, then activates the staged copy. It copies the
-profile as tested instead of refreshing from source. The local profile remains intact,
-and the installed copy contains its own instruction and skill files.
+`install` checks that the trial profile exists, displays the destination, and requires
+interactive confirmation. It renames the previous global directory to a sibling backup,
+then copies the trial profile into its place. It copies the profile as tested instead
+of refreshing from source. The local profile remains intact, and the installed copy
+contains its own instruction and skill files.
 
 Reason: merging instructions into existing global settings would retain conflicting
 extensions, tools, and packages. Whole-profile replacement makes adoption match the
 trial and keeps a complete recovery path. Credentials and sessions from the old setup
 stay in its backup; selective migration is an explicit user action.
 
-Reject destinations inside or containing the checkout, destinations containing the
-home directory, symlinked destination roots, and symlinks or special files in the trial
-profile. Stage beside the destination for same-filesystem activation. On activation
-failure, restore the original profile where possible. If recovery fails, retain and
-report the backup. Require idle profiles and avoid concurrent installation; process
-locking and crash-journal machinery would exceed this first iteration.
+If a copy fails, remove the partial destination and restore the original directory.
+If recovery fails, retain and report the backup. Require idle profiles and avoid
+concurrent installation; process locking and crash-journal machinery would exceed this
+first iteration.
+
+The first implementation also staged the copy beside the destination, used UUID backup
+names, and rejected unsafe destinations as well as symlinks and special files in the
+trial profile. Commit `757a6b1` removed those steps. The user chose to keep the simpler
+installer and correct the documentation (C17).
+
+### Keep Pi's managed installation
+
+Pi's installer can place Pi itself inside the agent directory: the `pi` command in
+`bin/` and its releases in `install/`, marked by `install/managed-install.json`. These
+files are the harness, not profile content. When the old directory has that marker,
+copy `bin/` and `install/` into the new profile without resolving symlinks, so the
+relative links in Pi's releases keep pointing inside the new profile. The backup keeps
+its copy and stays complete.
+
+Reason: whole-directory replacement moved Pi into the backup and removed the `pi`
+command (C17). A documented reinstall step would leave `pi` broken after every
+installation. Refusing installation would require moving Pi out of the agent directory
+first.
+
+Verification: a profile test covers the carried-over launcher, a relative link kept
+unchanged, the complete backup, and an unmarked `bin/` that stays behind. A disposable copy
+of a real Pi 1.6.1 installation ran `pi --version` after installation and deletion of
+its backup.
+
+### Update an installed profile in place
+
+`update` applies the same refresh as trial preparation to the installed destination
+(C26): instruction files, Workbench skills and extensions, missing default packages,
+and `web-search.json` when absent. Sessions, credentials, other settings, and personal
+extensions stay. It refuses a destination without `settings.json`, so first adoption
+still goes through `install`. It needs no confirmation and makes no backup, because it
+replaces only files that the checkout owns.
+
+Reason: replacing the whole profile for each upgrade moved the user's sessions into a
+backup. Alternative: carry sessions and credentials over during replacement. That still
+discards settings and tools changed in the installed profile.
 
 ## Verification and remaining authority
 
-Use disposable profiles for repeat-run, full replacement, validation failure, copy
-failure, activation rollback, and recovery-failure tests. Check launcher arguments and
+Use disposable profiles to test repeat preparation, replacement with backup, a fresh
+destination, and carry-over of Pi's managed installation. Check launcher arguments and
 exit codes, native Pi resource loading, and package exclusions. Keep the test scope
 focused on package-owned behavior and documented Pi integration.
 

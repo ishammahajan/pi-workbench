@@ -13,16 +13,18 @@ A small Pi-native foundation for adaptive, intent-preserving work. This is
 - [Intent records](docs/intent/current.md), [design decisions](docs/decisions/002-native-profiles.md),
   and [release review notes](docs/v0.1.md).
 
-Pi loads the instruction files natively. Every Workbench launch includes the
-[pi-claude-bridge](https://pi.dev/packages/pi-claude-bridge) provider extension.
-An opt-in [CLM trial](#try-agent-controlled-context) adds
-context editing and annotation tools. Use `/skill:design-solution` or
+Pi loads the instruction files natively. Every Workbench launch includes Earendil's
+[pi-claude-code](https://github.com/earendil-works/pi-claude-code) provider extension,
+which needs Claude Code installed and logged in (`claude auth login`), and
+[pi-web-access](https://github.com/nicobailon/pi-web-access), limited to web search
+and page reading by [`web-search.json`](assets/global/web-search.json)
+([decision 008](docs/decisions/008-web-access.md)). Use `/skill:design-solution` or
 `/skill:review-work` for explicit skill activation. [Instruction sources](docs/instruction-sources.md) records the guidance
 considered when authoring the instructions.
 
 ## Run locally first
 
-Use Pi 1.5.2 on `PATH` and Node.js 22.19 or newer. From this repository:
+Use Pi 1.7.0 on `PATH` and Node.js 22.19 or newer. From this repository:
 
 ```sh
 node scripts/pi-workbench.mjs
@@ -53,10 +55,14 @@ using the local profile before refreshing its resources.
 
 The launcher disables automatic extension, skill, prompt-template, and theme discovery,
 ignores project `.pi` configuration, and explicitly loads the default
-`npm:pi-claude-bridge@0.12.0` extension alongside the two Workbench skills.
+`git:github.com/earendil-works/pi-claude-code` extension, pinned to a commit, alongside
+the pinned `npm:pi-web-access` extension and the two Workbench skills. Preparing the
+profile replaces any `npm:pi-claude-bridge` entry in its settings with the provider
+package, adds the web access package if missing, and creates `web-search.json` only
+when the profile has none.
 It also loads personal extensions in the profile's `extensions/` directory: direct
 `.ts` or `.js` files and subdirectories with an `index.ts` or `index.js`.
-The same package is declared in the default settings, so ordinary `pi` runs using an
+Both packages are declared in the default settings, so ordinary `pi` runs using an
 installed profile load it through normal package resolution as well.
 This also excludes shared `~/.agents/skills`. Project and ancestor `AGENTS.md` files
 still apply. Flags that replace the policy, disable context, add resources, enable
@@ -69,42 +75,50 @@ isolation, not a filesystem or process sandbox. Choose a disposable working dire
 for experiments that modify files. `--offline` disables startup network operations;
 model requests still need their provider connection.
 
-## Try agent-controlled context
+## Context management with CLM
 
-Launch the reviewed CLM extension in the local profile:
+Workbench bundles a patched [pi-clm](https://github.com/lolipopshock/pi-clm) in
+`packages/pi-clm/`. Preparing the profile copies it into `extensions/pi-clm/` and
+removes other `pi-clm` package entries from the profile settings, so it loads once.
+The patch keeps the model's thinking out of notes made from incomplete tool calls,
+which the Anthropic API otherwise refuses. Set `PI_CLM_STEERING` to
+`<profile>/extensions/pi-clm/steering/house-brief.md` to use the bundled brief. See
+[decision 009](docs/decisions/009-bundled-clm.md).
 
-```sh
-node scripts/pi-workbench.mjs clm
-# Resume the most recent session for the current project with CLM loaded:
-node scripts/pi-workbench.mjs clm -- --continue
-```
+## Annotate the last turn
 
-This explicitly loads `npm:@lolipopshock/pi-clm@1.0.0` in addition to the default
-bridge extension while keeping automatic
-extension discovery disabled. Pi downloads the package into the trial profile on
-first use, so allow network access for that launch. Workbench's native instructions
-and two skills still apply. No global installation or package registration is made.
-The development dependency pins the same CLM version for the offline loading test;
-normal launches do not load it.
+Preparing the profile copies the annotate extension into `extensions/annotate/`.
+When an agent turn finishes, it opens the turn in a Chrome app window: select text and
+choose **Comment**, or use a block's **+** button, add an optional general reply, and
+press **Send** (Ctrl+Enter). On the keyboard, `j` and `k` move between all blocks,
+including thinking and tool calls, and `J` and `K` move between text blocks only. `l`
+comments on a text block or opens and closes a thinking or tool block. `h` moves to
+the general reply, and Enter in a comment or the reply returns to the blocks
+(Shift+Enter adds a line). The selected block stays 40% of the view from the edges
+as you move. A `---` rule separates the comments from the general reply.
 
-Inside Pi, use `/clm` to inspect effective context and revision diffs, `/clm status`
-for a summary, and `/clm-compact` to ask the agent to edit its own context. `/clm off`
-uses raw context; `/clm reset` discards the edited projection. Resume CLM sessions
-through the `clm` command to restore their projections. The ordinary `run` command
-loads no CLM and sees Pi's native context instead.
+`L` dictates a comment on the selected text block and `H` dictates the general reply,
+with live Deepgram Nova-3 transcription. Press `L` or `H` again to stop, or Esc to
+cancel. Set `DEEPGRAM_API_KEY` in the environment or in the profile's `.env`
+(`~/.pi/agent/.env`, or `.pi-workbench/agent/.env` for the trial). Recording uses
+`pw-record` from PipeWire.
+Pi receives each excerpt as a Markdown quote followed by your comment. **To editor**
+puts the reply in Pi's editor instead, as does **Send** while Pi is busy. Thinking and
+tool output are shown but cannot be annotated.
 
-CLM preserves raw session history and keeps the real system policy outside the
-editable mirror, but the agent can rewrite or drop any user message from working
-context. Its default overflow guard withholds older tool results and pauses Pi's
-threshold compaction; manual `/compact` resets the projection. Context changes may
-invalidate provider prompt caches. Mirrors and withheld-output files are temporary,
-not durable intent records. Review preservation of constraints, evidence recovery,
-and actual cost during the trial. See the [trial decision](docs/decisions/003-clm-trial.md).
+- `/annotate` opens the window for the last turn; `/annotate auto off` stops automatic
+  opening for the current process.
+- The window closes after a reply, or when the agent starts, and opens again when the
+  next turn ends.
+- Under niri, once `~/.config/niri/config.kdl` includes `extensions/annotate/niri.kdl`
+  from this repository by absolute path, it opens tiled and unfocused on the session
+  terminal's workspace, with a desktop notification. `Mod+O` or the notification's
+  **Open annotate** action focuses it.
+- `PI_ANNOTATE_BROWSER` replaces the browser command, which receives the page URL.
+  The default uses its own Chrome profile in `~/.local/share/pi-annotate/chrome`.
 
-This is a per-launch experiment, not default adoption. The `install` command does
-not persist the CLI CLM selection; copying a profile with cached CLM files
-alone does not enable CLM in ordinary global Pi launches. The bridge extension is
-different: it is declared in profile settings, so installation carries it over.
+The page is served on `127.0.0.1` behind a random token. Needs Pi 1.6.1 or newer.
+See [decision 006](docs/decisions/006-annotate-extension.md).
 
 ## Replace the global profile when ready
 
@@ -127,17 +141,23 @@ credentials, and sessions. It does not refresh source assets first. The checkout
 local trial remain available after installation, and the installed copy is independent
 of both. Running the script again continues to use the local trial profile.
 
-Before activation, the installer stages and validates a complete copy alongside the
-destination. It then renames the entire old destination to a unique sibling backup,
-such as `agent.backup-<UTC-milliseconds>-<UUID>`, and activates the staged directory.
-Old extensions, packages, tools, settings, and instruction files remain in that backup;
-they are not merged into Workbench. A new destination requires no backup.
+The installer renames the entire old destination to a sibling backup, such as
+`agent.backup-<UTC-milliseconds>`, and then copies the local trial profile into its
+place. Old extensions, packages, tools, settings, and instruction files remain in that
+backup; they are not merged into Workbench. A new destination requires no backup.
 
-If activation fails, the installer attempts to restore the old directory. If restoration
-also fails, it reports the retained backup path for manual recovery. Backups remain
-until you remove them intentionally. Protect them as credential-bearing session data.
-Filesystem renames provide a short activation step, not crash-proof transactions;
-avoid concurrent installs and keep both profiles idle during replacement.
+Pi's own program is the exception. Pi's installer can place the `pi` command in `bin/`
+and its releases in `install/` inside the destination, marked by
+`install/managed-install.json`. When that file exists, the installer also copies
+`bin/` and `install/` into the new profile, so `pi` keeps working. The backup keeps
+its own copy.
+
+If a copy fails, the installer removes the partial destination and restores the old
+directory. If restoration also fails, it reports the retained backup path for manual
+recovery. Backups remain until you remove them intentionally. Protect them as
+credential-bearing session data. While the copies run, the destination, including Pi's
+own files, is missing or incomplete. These steps are not crash-proof; avoid concurrent
+installs and keep both profiles idle during replacement.
 
 After installation, ordinary `pi` uses the new global profile (set
 `PI_CODING_AGENT_DIR` for a custom destination). Its initial settings ignore project
@@ -160,12 +180,29 @@ paths and choose an unused retention path:
 
 ```sh
 mv /path/to/agent /path/to/agent.workbench-retained
-mv /path/to/agent.backup-TIMESTAMP-UUID /path/to/agent
+mv /path/to/agent.backup-TIMESTAMP /path/to/agent
 ```
 
 This restores the complete previous setup. Repeat installation creates a fresh backup
 and replaces the installed profile with the current local trial, so review any changes
-made directly to the installed copy before reinstalling.
+made directly to the installed copy before reinstalling. To upgrade an installed
+profile, use `update` instead.
+
+## Update an installed profile
+
+After changing this checkout, bring an installed profile up to date in place:
+
+```sh
+node scripts/pi-workbench.mjs update
+```
+
+The destination is the same as for `install`. The command refreshes `AGENTS.md`,
+`APPEND_SYSTEM.md`, and the Workbench skills and extensions from this checkout. It
+adds missing default packages to `settings.json` and creates `web-search.json` only
+when absent. Sessions, credentials, other settings, and personal extensions stay
+unchanged, and no backup is made. Pi installs newly declared packages on its next start.
+Restart or `/reload` running sessions to load the refreshed resources. A destination
+without `settings.json` is refused; use `install` for first adoption.
 
 ## Develop
 

@@ -9,17 +9,17 @@ import {
 	DefaultResourceLoader,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { claudeBridgePackage, prepareProfile } from "../scripts/pi-workbench.mjs";
+import { claudeCodePackage, prepareProfile } from "../scripts/pi-workbench.mjs";
 
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 
-test("Pi loads the default claude bridge explicitly with zero errors", async (t) => {
-	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-workbench-bridge-"));
+test("Pi loads the default Claude Code provider explicitly with zero errors", async (t) => {
+	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-workbench-claude-code-"));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const root = path.join(directory, "checkout");
 	fs.mkdirSync(root);
-	for (const name of ["assets", "skills"]) {
+	for (const name of ["assets", "extensions", "packages", "skills"]) {
 		fs.cpSync(path.join(checkout, name), path.join(root, name), {
 			recursive: true,
 		});
@@ -29,13 +29,13 @@ test("Pi loads the default claude bridge explicitly with zero errors", async (t)
 		fs.readFileSync(path.join(profile, "settings.json"), "utf8"),
 	);
 	assert.ok(
-		(settings.packages ?? []).includes(claudeBridgePackage),
-		"trial settings must declare the default bridge package",
+		(settings.packages ?? []).includes(claudeCodePackage),
+		"trial settings must declare the default Claude Code package",
 	);
 	const settingsManager = SettingsManager.create(root, profile, {
 		projectTrusted: false,
 	});
-	const extensionPath = require.resolve("pi-claude-bridge/src/index.ts");
+	const extensionPath = require.resolve("@earendil-works/pi-claude-code/src/index.ts");
 	const loader = new DefaultResourceLoader({
 		cwd: root,
 		agentDir: profile,

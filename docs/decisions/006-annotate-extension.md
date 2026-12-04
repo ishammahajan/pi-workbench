@@ -1,0 +1,123 @@
+# 006: Annotate the last turn in a browser window
+
+Status: user-requested feature; design choices approved. Behavioral acceptance remains
+open.
+
+Authority: C18 in the [intent history](../intent/changes.md). The user asked for a Pi
+extension that opens a browser window at the end of each agent turn, where parts of
+the turn can be quoted and commented on before replying, like Claude Code. C19 revised
+the window to float like `ytf`, appear when a turn ends, and close after a response,
+and added block comments with keyboard control. The user decided: open automatically,
+send from the browser as the main action, annotate text only while showing thinking
+and tool output, keep the extension in this repository, and bump development Pi to
+1.7.0.
+
+## Mechanism
+
+`extensions/annotate/` is self-contained and imports nothing from the launcher.
+`prepareProfile` copies it into `<profile>/extensions/annotate/`, so
+[decision 005](005-profile-extensions.md)'s `profileExtensions()` loads it under
+Workbench and an installed profile loads it through Pi's normal discovery.
+
+- `turn.ts`: `lastTurn()` collects text, thinking, and tool call and result blocks
+  after the last user message on the branch. `formatReply()` writes each excerpt as a
+  Markdown quote followed by its comment, then a `---` rule and the general reply when
+  both are present.
+- `index.ts`: on `agent_settled`, skipped when aborted or without UI, it publishes the
+  turn and opens the window or, when a page is connected, focuses it through niri.
+  `agent_start` marks the page as working, which closes it. `session_shutdown` closes
+  the server.
+  `/annotate` opens the window manually; `/annotate auto on|off` toggles opening for
+  the current process.
+- Delivery: **Send** calls `pi.sendUserMessage()` when Pi is idle; otherwise, and for
+  **To editor**, the reply is appended to the editor draft. A reply must name the
+  current turn, so a second send for the same turn is refused.
+- Window: `google-chrome-stable --app` with its own profile in
+  `~/.local/share/pi-annotate/chrome`, falling back to `xdg-open`.
+  `PI_ANNOTATE_BROWSER` replaces the command and receives the URL.
+- Placement (C24, revising C19's floating window): `extensions/annotate/niri.kdl`,
+  included from `~/.config/niri/config.kdl` by its repository path, matches Chrome's
+  app ID for the page, `chrome-127.0.0.1__<token>_-Default` (Chrome drops the port),
+  with `open-focused false`, so niri opens it tiled beside the focused column without
+  taking focus, at 0.9 of the screen width. The extension remembers the session's terminal window as the focused
+  niri window whose process is an ancestor of Pi (read from `/proc`), at session start
+  and whenever a prompt starts the agent. After launching, it waits for the window,
+  moves it to the terminal's workspace when that is on the same monitor, and marks it
+  urgent. A turn ending also sends `notify-send` with an **Open annotate** action that
+  focuses the window. `Mod+O`, bound in the same file, runs `focus.sh`, which focuses
+  the urgent annotate window, else the newest one; niri switches to its workspace.
+  `/annotate` still focuses the window directly.
+- Dictation (C22): `dictate.ts` records 16 kHz mono audio with `pw-record` in the Pi
+  process and streams it to Deepgram Nova-3 live transcription over a WebSocket,
+  authenticated with Deepgram's `token` subprotocol. It requests `language=multi` for
+  code-switching such as Hinglish; Deepgram's docs list Hindi among Nova-3's
+  multilingual languages and support `keyterm` in that mode. Following Deepgram's
+  code-switching guide (C24), it also sends `endpointing=100` instead of the 10 ms
+  default and `language_hint` for `en` and `hi`. `joinSegments()`
+  lowercases a segment's first word unless the previous segment ended with `.`, `?`,
+  or `!`, undoing the capital Deepgram adds after each pause; words in capitals keep
+  their case. The page posts `start` (with up to
+  50 key terms taken from code spans in the block or turn), `stop`, or `cancel` to
+  `/dictate`; the transcript returns as `dictation` server-sent events. Recording in
+  Pi avoids Chrome asking for microphone permission per random port and keeps the key
+  out of the page. Dictation is cancelled when the last page disconnects, on shutdown,
+  and after five minutes. The key is `DEEPGRAM_API_KEY` from the environment, else
+  from `<agent dir>/.env` parsed with `util.parseEnv`, so it never enters
+  `process.env`. No LLM cleanup, by the user's choice.
+- Lifetime: the page calls `window.close()` after a successful reply and when the
+  agent starts, so each settled turn launches a new window. A browser that refuses
+  the close keeps the page open, showing that the agent is working.
+- Page: static HTML, CSS, and JavaScript with no build step. Text blocks render with
+  a vendored copy of `marked` 18.0.11 (MIT, license alongside). Highlights use the
+  CSS Custom Highlight API, so the rendered DOM is never modified after rendering.
+- Blocks: each top-level element of a text part, and each list item's own content at
+  any depth, is a block with a gutter comment button whose label comes from CSS, so quotes carry
+  no button text. Thinking and tool `<details>` are also selectable blocks (C21). The
+  first text block starts selected; `j` and `k` move through all blocks, `J` and `K`
+  through text blocks only. `l` comments on a text block or refocuses its existing
+  comment, and opens or closes a thinking or tool block, which stays open when
+  `j` or `k` moves on. `h` moves to the general reply (C20), and Enter in a comment or
+  the reply returns focus to the blocks. `L` dictates a comment on a text block and
+  `H` the general reply; `L` or `H` again stops, Esc cancels and restores the earlier
+  text, and the field is read-only while listening. Moving keeps the selected block 40% of the
+  view height from the edges, like Vim's `scrolloff`; a taller block keeps its top at
+  that margin.
+
+## Security
+
+The server can prompt an agent with shell access, so it listens only on `127.0.0.1`,
+requires a random 128-bit path token, checks `Host` against DNS rebinding and `Origin`
+on posts, and serves a fixed file list. Agent text is untrusted: raw HTML renders as
+text, and a strict CSP blocks inline and foreign scripts. The same checks guard
+`/dictate`, which can start the microphone, and its key terms are limited in number
+and length.
+
+## Alternatives
+
+- A separate repository or a personal profile extension. The user kept it here; move
+  it once it is wanted outside Workbench.
+- A new window for each turn. One window per Pi process avoids accumulating windows.
+- Unrendered Markdown. It avoids the vendored renderer but reads worse.
+
+## Pi version
+
+The design uses no API new in 1.6.0 to 1.7.0 but depends on the 1.6.1 fix that
+repaints the editor after `setEditorText()` outside terminal input handling (#12295).
+`getLastAssistantText()` is unavailable to extensions, so the extension reads the
+branch itself. An earlier proposal to fall back to the previous reply when the last
+turn has no text was dropped: such a turn is skipped, and `/annotate` reports it.
+
+## Verification and acceptance
+
+`tests/annotate.test.ts` covers turn extraction, reply formatting, the server's
+token, host, origin, and input checks, the event stream, and an end-to-end run through
+`index.ts` with a fake Pi API. That run covers an aborted turn opening nothing, Send
+delivering the composed message, a repeated send being refused, and a busy Pi
+receiving the reply in its editor. It also loads the extension with zero errors.
+A headless Chrome smoke test rendered a turn, escaped raw HTML, added a comment from
+a selection, and delivered it. For C19, a headless Chrome run through the real server
+checked the initial block selection, `j`/`k`/`l`, Enter returning focus, block button
+quotes, focus after a selection comment, the delivered quotes, and the window closing
+after Send; a later run added nested and loose lists. A throwaway Chrome app window
+with the page's URL shape opened floating, focused, and centered under the rule. Not
+yet verified: a full live session. Live acceptance remains with the user.

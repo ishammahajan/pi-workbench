@@ -1,6 +1,7 @@
 # 004: Default claude-bridge extension
 
-Status: user-requested default. Behavioral acceptance remains open.
+Status: superseded by [007](007-claude-code-provider.md) (C23), which replaces the
+bridge with Earendil's pi-claude-code and keeps this mechanism.
 
 Authority: C13 in the [intent history](../intent/changes.md). The user asked for
 [pi-claude-bridge](https://pi.dev/packages/pi-claude-bridge) to be present by

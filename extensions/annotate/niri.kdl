@@ -1,0 +1,17 @@
+// niri rules for the Pi annotate window. Included from ~/.config/niri/config.kdl:
+//   include "/home/ishamm/dev/utils/pi-workbench/extensions/annotate/niri.kdl"
+// Chrome derives the app ID from the page URL, http://127.0.0.1:<port>/<token>/,
+// without the port. The window opens tiled without taking focus; the extension moves
+// it to the terminal's workspace and marks it urgent.
+
+window-rule {
+    match app-id=r#"^chrome-127\.0\.0\.1__[0-9a-f]{32}_-Default$"#
+    open-focused false
+    default-column-width { proportion 0.9; }
+}
+
+binds {
+    Mod+O hotkey-overlay-title="Pi annotate: focus" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/extensions/annotate/focus.sh";
+    }
+}

@@ -1,9 +1,8 @@
 # Current intent
 
-Version: 7. Status: confirmed substance and explicit user directions, including
-approved native instruction delivery, whole-profile installation, a CLM trial,
-a default claude-bridge extension, basic tool guidance, and personal profile
-extensions. Wording and remaining
+Version: 16. Status: confirmed substance and explicit user directions, including
+approved native instruction delivery, whole-profile installation, a default Claude Code provider extension, basic tool guidance, personal profile
+extensions, a turn annotation extension, web access, and in-place updates. Wording and remaining
 implementation choices stay open to review.
 
 ## Outcome
@@ -68,16 +67,24 @@ Reason: the user considers global context an integral part of the working enviro
 so an optional personal template does not represent its intended role. This revises
 the initial delivery mechanism while preserving I08 and I09.
 
-### I14. Trial an isolated profile before whole-profile adoption
+### I14. Trial an isolated profile before whole-profile adoption, then update in place
 
 Default to preparing and launching a persistent, gitignored profile inside this
 repository. When the user chooses installation, back up and replace the entire current
-Pi agent directory with the tested local profile. Preserve the previous setup intact
-in its backup and keep the local trial available.
+Pi agent directory with the tested local profile. Keep Pi's own managed installation,
+which Pi's installer may place in that directory, so `pi` keeps working. Preserve the
+previous setup intact in its backup and keep the local trial available.
 
 Reason: adding Workbench to an existing harness can retain conflicting tools,
 extensions, and policy. The user wants confidence from an isolated trial before
-adopting the same environment globally. This supports I02, I06, and I08.
+adopting the same environment globally. This supports I02, I06, and I08. Pi's program
+is the harness rather than profile content; replacing it removed the `pi` command (C17).
+
+After adoption, upgrade an installed profile in place: refresh Workbench-owned
+resources and add missing defaults while keeping sessions, credentials, and settings.
+
+Reason: replacing the profile to adopt one package would move the user's sessions
+into a backup (C26). Whole-profile replacement stays the path for first adoption.
 
 ## Current implementation direction
 
@@ -102,24 +109,23 @@ The package name, policy wording, and first two skills remain draft choices. See
 [foundation decision](../decisions/001-foundation.md), and [release scope](../v0.1.md).
 Approval of this implementation plan remains distinct from final release acceptance.
 
-### CLM experiment on Pi 1.0
+### CLM experiment
 
-The user chose to try CLM and upgrade the pinned Pi version to the installed 1.0.0
-(C12). Provide an opt-in isolated trial of the existing CLM extension, not the
-proposed `thread_memory` tool. Ordinary launches and global configuration stay
-unchanged. Direct context editing is an experiment under I08 and I09; preserving
-user intent under I02, I03, and I05 remains required. Default adoption and behavioral
-acceptance are not implied. See [decision 003](../decisions/003-clm-trial.md).
+The user chose to try CLM rather than a custom `thread_memory` tool (C12). The separate `clm`
+launcher is gone (C27); Workbench now bundles the patched CLM in `packages/pi-clm/`
+and loads it in every prepared profile (C28). Direct context editing remains an
+experiment under I08 and I09; preserving user intent under I02, I03, and I05 remains
+required. See [decision 009](../decisions/009-bundled-clm.md).
 
-### Default claude-bridge extension on Pi 1.0
+### Default Claude Code provider extension
 
-The user chose pi-claude-bridge as a default provider extension in every profile
-(C13), now pinned to the latest release on Pi 1.5.2 (C16). Every Workbench launch
-loads the pinned `npm:pi-claude-bridge` extension
-explicitly, default settings declare the same package for ordinary installed-profile
-runs, and preparing the local profile backfills it into existing settings. This is
-default adoption, unlike the opt-in CLM trial. See
-[decision 004](../decisions/004-claude-bridge-default.md).
+The user chose a default provider extension in every profile (C13). It is now
+Earendil's pi-claude-code, which replaced pi-claude-bridge (C23) because the bridge
+dropped CLM's system-prompt instructions; development Pi is 1.7.0 (C18). Every
+Workbench launch loads the package pinned to a commit explicitly, default settings
+declare the same package for ordinary installed-profile runs, and preparing the local
+profile replaces bridge entries with it in existing settings. This is default adoption. See [decision 007](../decisions/007-claude-code-provider.md)
+and the superseded [decision 004](../decisions/004-claude-bridge-default.md).
 
 ### Intent-based tool guidance
 
@@ -134,6 +140,26 @@ The wording remains a draft for review.
 The user chose to have every Workbench launch load personal extensions from the
 profile's `extensions/` directory (C15). Automatic discovery of other extensions stays
 disabled. See [decision 005](../decisions/005-profile-extensions.md).
+
+### Turn annotation extension
+
+The user asked for a browser window that opens after each agent turn to quote and
+comment on parts of it while replying (C18). It opens automatically, sends from the
+browser, annotates text only, and shows thinking and tool output. The window opens
+tiled and unfocused next to the session's terminal when a turn ends, with a
+notification and a focus hotkey (C24), and closes after a response. Blocks of text can be commented
+on directly and selected with the keyboard (C19). It ships in this
+repository and is copied into the profile's `extensions/` directory. Live acceptance
+remains open. See [decision 006](../decisions/006-annotate-extension.md).
+
+### Web access
+
+The user chose pi-web-access as a default package in every profile, limited to
+searching the web and reading pages (C25). A profile `web-search.json` keeps
+`web_search`, `fetch_content`, and `get_search_content`, loaded from the first
+request, and disables the rest. Unused code may stay loaded; the model's context
+should stay small. Live acceptance remains open. See
+[decision 008](../decisions/008-web-access.md).
 
 ## Updating this record
 

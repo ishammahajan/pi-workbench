@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test, { type TestContext } from "node:test";
+import {
+	DefaultResourceLoader,
+	type ExtensionAPI,
+	type SessionEntry,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import annotate from "../extensions/annotate/index.ts";
+import { startServer } from "../extensions/annotate/server.ts";
+import { formatReply, hasText, lastTurn } from "../extensions/annotate/turn.ts";
+
+const extensionRoot = fileURLToPath(new URL("../extensions/annotate/", import.meta.url));
+
+function message(id: string, value: object): SessionEntry {
+	return { type: "message", id, parentId: null, timestamp: "", message: value } as unknown as SessionEntry;
+}
+
+const branch = [
+	message("u1", { role: "user", content: "earlier" }),
+	message("a1", { role: "assistant", content: [{ type: "text", text: "earlier reply" }] }),
+	message("u2", { role: "user", content: "question" }),
+	message("a2", {
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "plan" },
+			{ type: "text", text: "Let me check." },
+			{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
+		],
+	}),
+	message("r1", {
+		role: "toolResult",
+		toolCallId: "c1",
+		toolName: "bash",
+		content: [{ type: "text", text: "file.txt" }],
+		isError: false,
+	}),
+	message("a3", { role: "assistant", content: [{ type: "text", text: "Found **file.txt**." }] }),
+];
+
+test("the last turn holds the agent's messages after the last user message", () => {
+	assert.deepEqual(lastTurn(branch), {
+		id: "a3",
+		blocks: [
+			{ kind: "thinking", text: "plan" },
+			{ kind: "text", text: "Let me check." },
+			{ kind: "tool", name: "bash", input: '{\n  "command": "ls"\n}', output: "file.txt", isError: false },
+			{ kind: "text", text: "Found **file.txt**." },
+		],
+	});
+	assert.equal(lastTurn(branch.slice(0, 3)), undefined);
+	const toolsOnly = lastTurn([
+		message("u", { role: "user", content: "q" }),
+		message("a", { role: "assistant", content: [{ type: "toolCall", id: "c", name: "read", arguments: {} }] }),
+	]);
+	assert.equal(hasText(toolsOnly), false);
+});
+
+test("the reply quotes each excerpt before its comment, then a rule and the reply", () => {
+	assert.equal(
+		formatReply(
+			[
+				{ quote: " first line\n\nsecond line ", comment: " Why? " },
+				{ quote: "bare quote", comment: "" },
+				{ quote: "  ", comment: "ignored without a quote" },
+			],
+			" Thanks. ",
+		),
+		"> first line\n>\n> second line\n\nWhy?\n\n> bare quote\n\n---\n\nThanks.",
+	);
+	assert.equal(formatReply([], " Only a reply. "), "Only a reply.");
+	assert.equal(formatReply([], "  "), "");
+});
+
+function request(url: string, options: http.RequestOptions = {}, body?: string) {
+	return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+		const outgoing = http.request(url, options, (response) => {
+			let text = "";
+			response.setEncoding("utf8");
+			response.on("data", (chunk) => (text += chunk));
+			response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: text }));
+		});
+		outgoing.on("error", reject);
+		outgoing.end(body);
+	});
+}
+
+function post(url: string, value: unknown, origin = new URL(url).origin) {
+	return request(
+		new URL("reply", url).href,
+		{ method: "POST", headers: { "Content-Type": "application/json", Origin: origin } },
+		JSON.stringify(value),
+	);
+}
+
+test("the server requires its token, host and origin", async (t) => {
+	const replies: unknown[] = [];
+	const server = await startServer({
+		root: extensionRoot,
+		onReply: (reply) => {
+			replies.push(reply);
+			return { status: 200, message: "Sent." };
+		},
+	});
+	t.after(() => server.close());
+	const url = new URL(server.url);
+
+	const page = await request(server.url);
+	assert.equal(page.status, 200);
+	assert.match(String(page.headers["content-security-policy"]), /script-src 'self'/);
+	assert.equal((await request(`${url.origin}/wrong-token/`)).status, 404);
+	assert.equal((await request(`${server.url}../../etc/passwd`)).status, 404);
+	assert.equal((await request(server.url, { headers: { Host: "evil.example" } })).status, 421);
+
+	const valid = { turnId: "t", action: "send", reply: "hi", annotations: [{ quote: "q", comment: "c" }] };
+	assert.equal((await post(server.url, valid, "http://evil.example")).status, 403);
+	assert.equal((await post(server.url, { ...valid, action: "run" })).status, 400);
+	assert.equal(replies.length, 0);
+	const accepted = await post(server.url, valid);
+	assert.deepEqual([accepted.status, accepted.body], [200, "Sent."]);
+	assert.deepEqual(replies, [valid]);
+
+	const dictate = (value: unknown, origin?: string) =>
+		request(
+			new URL("dictate", server.url).href,
+			{ method: "POST", headers: { "Content-Type": "application/json", Origin: origin ?? url.origin } },
+			JSON.stringify(value),
+		);
+	assert.equal((await dictate({ action: "stop" }, "http://evil.example")).status, 403);
+	assert.equal((await dictate({ action: "start", keyterms: ["x".repeat(61)] })).status, 400);
+	assert.equal((await dictate({ action: "start", keyterms: [] })).status, 501, "no dictation handler");
+});
+
+test("the server streams the current and published states", async (t) => {
+	const server = await startServer({ root: extensionRoot, onReply: () => ({ status: 200, message: "" }) });
+	t.after(() => server.close());
+	const received: string[] = [];
+	const done = new Promise<void>((resolve) => {
+		http.get(new URL("events", server.url), (response) => {
+			response.setEncoding("utf8");
+			response.on("data", (chunk: string) => {
+				received.push(chunk);
+				if (received.length === 1) server.publish({ state: "working", title: "T" });
+				else resolve();
+			});
+		});
+	});
+	await done;
+	assert.equal(server.clients(), 1);
+	assert.deepEqual(
+		received.map((chunk) => JSON.parse(chunk.replace(/^data: /, "")).state),
+		["idle", "working"],
+	);
+});
+
+async function waitFor<T>(read: () => T | undefined, timeout = 5000): Promise<T> {
+	const end = Date.now() + timeout;
+	for (;;) {
+		const value = read();
+		if (value !== undefined) return value;
+		if (Date.now() > end) throw new Error("timed out");
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+function fakePi() {
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const sent: string[] = [];
+	const pi = {
+		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
+		registerCommand: () => {},
+		exec: async () => ({ code: 1, stdout: "", stderr: "", killed: false, truncated: false }),
+		getSessionName: () => undefined,
+		sendUserMessage: (text: string) => sent.push(text),
+	};
+	annotate(pi as unknown as ExtensionAPI);
+	return { handlers, sent };
+}
+
+function fakeContext(entries: SessionEntry[]) {
+	const state = { idle: true, editor: "draft", notices: [] as string[] };
+	const ctx = {
+		hasUI: true,
+		cwd: "/work/project",
+		isIdle: () => state.idle,
+		sessionManager: { getBranch: () => entries },
+		ui: {
+			notify: (text: string) => state.notices.push(text),
+			getEditorText: () => state.editor,
+			setEditorText: (text: string) => (state.editor = text),
+		},
+	};
+	return { ctx, state };
+}
+
+function recordingBrowser(t: TestContext) {
+	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-annotate-"));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const record = path.join(directory, "url");
+	const browser = path.join(directory, "browser");
+	fs.writeFileSync(browser, `#!/bin/sh\nprintf %s "$1" > "${record}"\n`, { mode: 0o755 });
+	const previous = process.env.PI_ANNOTATE_BROWSER;
+	process.env.PI_ANNOTATE_BROWSER = browser;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_ANNOTATE_BROWSER;
+		else process.env.PI_ANNOTATE_BROWSER = previous;
+	});
+	return () => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") || undefined : undefined);
+}
+
+test("a settled turn opens the page, and a reply from it reaches Pi", async (t) => {
+	const browserUrl = recordingBrowser(t);
+	const { handlers, sent } = fakePi();
+	const { ctx, state } = fakeContext(branch);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	const settled = handlers.get("agent_settled")!;
+
+	await settled({ aborted: true }, ctx);
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.equal(browserUrl(), undefined, "an aborted turn opens nothing");
+
+	await settled({ aborted: false }, ctx);
+	const url = await waitFor(browserUrl);
+	const annotations = [{ quote: "file.txt", comment: "Open it." }];
+	const reply = await post(url, { turnId: "a3", action: "send", reply: "", annotations });
+	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);
+	assert.deepEqual(sent, ["> file.txt\n\nOpen it."]);
+	assert.equal((await post(url, { turnId: "a3", action: "send", reply: "again", annotations: [] })).status, 409);
+
+	state.idle = false;
+	await settled({ aborted: false }, ctx);
+	const busy = await post(url, { turnId: "a3", action: "send", reply: "Later.", annotations: [] });
+	assert.equal(busy.status, 202);
+	assert.equal(state.editor, "draft\n\nLater.");
+	assert.equal(sent.length, 1);
+});
+
+test("Pi loads the annotate extension with zero errors", async (t) => {
+	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-annotate-load-"));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const loader = new DefaultResourceLoader({
+		cwd: directory,
+		agentDir: directory,
+		settingsManager: SettingsManager.create(directory, directory, { projectTrusted: false }),
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		additionalExtensionPaths: [extensionRoot],
+	});
+	await loader.reload();
+	const result = loader.getExtensions();
+	assert.deepEqual(result.errors, []);
+	assert.equal(result.extensions.length, 1);
+	assert.ok(result.extensions[0].commands.has("annotate"));
+	assert.ok(result.extensions[0].handlers.has("agent_settled"));
+});
