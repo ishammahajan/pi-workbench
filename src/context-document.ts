@@ -63,7 +63,12 @@ export function digestMessages(messages: LiveContextMessage[]): string {
 	return hash.digest("hex");
 }
 
-function textFromContent(content: unknown): string {
+export interface RenderOptions {
+	/** Include thinking blocks as `[thinking]` text. Defaults to true. */
+	thinking?: boolean;
+}
+
+function textFromContent(content: unknown, options: RenderOptions = {}): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 
@@ -74,7 +79,7 @@ function textFromContent(content: unknown): string {
 			const block = part as Record<string, unknown>;
 			if (block.type === "text" && typeof block.text === "string") return block.text;
 			if (block.type === "thinking" && typeof block.thinking === "string") {
-				return `[thinking]\n${block.thinking}`;
+				return options.thinking === false ? "" : `[thinking]\n${block.thinking}`;
 			}
 			if (block.type === "toolCall") {
 				const name = typeof block.name === "string" ? block.name : "tool";
@@ -95,9 +100,9 @@ function textFromContent(content: unknown): string {
 		.join("\n");
 }
 
-export function renderMessage(message: LiveContextMessage): string {
+export function renderMessage(message: LiveContextMessage, options: RenderOptions = {}): string {
 	const parts: string[] = [];
-	let content = textFromContent(message.content);
+	let content = textFromContent(message.content, options);
 	const contextRole = (message.details as { contextRole?: unknown } | undefined)?.contextRole;
 	if (message.role === "custom" && message.customType === "live-context-projection" && typeof contextRole === "string") {
 		const prefix = `[context role=${contextRole}]\n`;
@@ -368,7 +373,9 @@ function repairToolGroups(messages: LiveContextMessage[]): LiveContextMessage[] 
 			cursor++;
 		}
 		const complete = [...ids].every((id) => resultIds.has(id));
-		if (!complete) repaired[index] = contextNote(renderMessage(message), message);
+		// Leave out thinking: providers can refuse a request that replays the model's
+		// reasoning as ordinary conversation text instead of signed thinking blocks.
+		if (!complete) repaired[index] = contextNote(renderMessage(message, { thinking: false }), message);
 	}
 
 	for (let index = 0; index < repaired.length; index++) {

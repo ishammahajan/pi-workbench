@@ -255,6 +255,37 @@ describe("tool-call structure repair", () => {
 		);
 	});
 
+	test("a call flattened by an edited result leaves its thinking out of the note", () => {
+		const messages: LiveContextMessage[] = [
+			{ role: "user", content: "Inspect the file.", timestamp: 1 },
+			{
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: "Private reasoning about the file.", thinkingSignature: "sig" },
+					{ type: "text", text: "Reading it now." },
+					toolCall("a", "cat a"),
+				],
+				api: "test",
+				provider: "test",
+				model: "test",
+				usage: { cost: { total: 0 } },
+				stopReason: "toolUse",
+				timestamp: 2,
+			},
+			{ role: "toolResult", toolCallId: "a", toolName: "bash", content: [{ type: "text", text: "A".repeat(200) }], isError: false, timestamp: 3 },
+		];
+		const snapshot = renderContextDocument(messages);
+		const result = applyContextDocument(snapshot.text.replace("A".repeat(200), "[trimmed: file A]"), snapshot);
+		assert.equal(result.accepted, true);
+		assert.equal(hasOrphanToolMessages(result.messages), false);
+		const note = result.messages[1];
+		assert.equal(note.role, "custom");
+		assert.equal(typeof note.content, "string");
+		assert.match(String(note.content), /Reading it now\.\n\[tool call: bash\]/);
+		assert.doesNotMatch(String(note.content), /thinking|Private reasoning/);
+		assert.equal(result.editTrace?.sources[1]?.kind, "normalized");
+	});
+
 	test("parallel tool-call groups stay structured when complete and flatten when incomplete", () => {
 		const messages: LiveContextMessage[] = [
 			{ role: "user", content: "Inspect both files.", timestamp: 1 },
