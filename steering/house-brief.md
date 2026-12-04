@@ -18,8 +18,10 @@ What to keep
   demand.
 
 What to drop or shrink
-- Raw tool output you have already extracted the facts from: replace the block body with a
-  one-line summary of what the command was and what you learned.
+- Raw tool output you have already extracted the facts from: delete the tool call and
+  result blocks together and record what the command was and what you learned in one
+  `new-` notes block. Do not rewrite tool-result bodies in place: that turns the call
+  into a plain note and can make the provider refuse the next request.
 - Superseded exploration, duplicated content, your own scratch reasoning once its
   conclusion is recorded.
 
