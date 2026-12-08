@@ -6,12 +6,32 @@ import path from "node:path";
 import { maxKeytermLength, maxKeyterms } from "./dictate.ts";
 import type { Annotation, Turn } from "./turn.ts";
 
-export type PageState =
-	| { state: "idle"; title: string }
-	| { state: "working"; title: string }
-	| { state: "turn"; title: string; turn: Turn }
+/** A project in the session hub's manager view. */
+export interface ManagerProject {
+	path: string;
+	name: string;
+	sessions: {
+		id: string;
+		name?: string;
+		firstMessage: string;
+		modified: number;
+		/** `waiting` has a turn waiting for a reply. */
+		status: "stopped" | "idle" | "working" | "waiting";
+	}[];
+}
+
+/**
+ * What the page shows. `hub` marks the session hub's shared window, which stays open
+ * between turns instead of closing itself.
+ */
+export type PageState = { title: string; hub?: boolean; notice?: string } & (
+	| { state: "idle" }
+	| { state: "working" }
+	| { state: "turn"; turn: Turn }
 	/** A new message with no turn to annotate, dictated from the start. `id` plays the turn ID's role. */
-	| { state: "compose"; title: string; id: string };
+	| { state: "compose"; id: string }
+	| { state: "manager"; projects: ManagerProject[] }
+);
 
 export interface ReplyRequest {
 	turnId: string;
@@ -95,10 +115,14 @@ export async function startServer(options: {
 	root: string;
 	onReply(request: ReplyRequest): Promise<ReplyResult> | ReplyResult;
 	onDictate?(request: DictateRequest): ReplyResult;
+	/** Manager actions posted to `action`; only the session hub handles them. */
+	onAction?(value: unknown): Promise<ReplyResult | undefined> | ReplyResult | undefined;
 	/** Called when the last connected page disconnects. */
 	onDisconnect?(): void;
+	/** Text before the random token in the URL path. It becomes part of Chrome's app ID. */
+	tokenPrefix?: string;
 }): Promise<AnnotateServer> {
-	const token = randomBytes(16).toString("hex");
+	const token = `${options.tokenPrefix ?? ""}${randomBytes(16).toString("hex")}`;
 	const content = new Map(
 		Object.entries(files).map(([route, [file, type]]) => [
 			route,
@@ -139,7 +163,7 @@ export async function startServer(options: {
 			const file = content.get(route)!;
 			return send(response, 200, file.body, file.type);
 		}
-		const handlers: Record<string, (value: unknown) => Promise<ReplyResult> | ReplyResult | undefined> = {
+		const handlers: Record<string, (value: unknown) => Promise<ReplyResult | undefined> | ReplyResult | undefined> = {
 			reply: (value) => {
 				const parsed = parseReply(value);
 				return parsed && options.onReply(parsed);
@@ -149,6 +173,7 @@ export async function startServer(options: {
 				if (!parsed) return undefined;
 				return options.onDictate?.(parsed) ?? { status: 501, message: "Dictation is unavailable." };
 			},
+			action: (value) => options.onAction?.(value) ?? { status: 404, message: "Not found" },
 		};
 		const handler = request.method === "POST" ? handlers[route] : undefined;
 		if (handler) {

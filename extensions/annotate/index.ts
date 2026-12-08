@@ -5,7 +5,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import type net from "node:net";
 import { type Dictation, keyName, readKey, startDictation } from "./dictate.ts";
+import { connectHub, readMessages, writeMessage } from "./hub-link.ts";
 import {
 	type AnnotateServer,
 	type DictateRequest,
@@ -69,6 +71,9 @@ export default function annotate(pi: ExtensionAPI) {
 	/** The niri window of the terminal running this session, seen when a prompt is submitted. */
 	let terminalWindow: number | undefined;
 	let notification: ChildProcess | undefined;
+	/** Connection to the session hub, when it runs. The hub then owns the window. */
+	let hub: net.Socket | undefined;
+	let connecting: Promise<net.Socket | undefined> | undefined;
 	// Distinguishes this session's window from others for compositor focus.
 	const tag = randomBytes(2).toString("hex");
 
@@ -122,13 +127,19 @@ export default function annotate(pi: ExtensionAPI) {
 	}
 
 	function onReply(request: ReplyRequest): ReplyResult {
-		const ctx = context;
-		if (!ctx) return { status: 503, message: "Pi is not ready." };
+		if (!context) return { status: 503, message: "Pi is not ready." };
 		if (!turn || request.turnId !== turn.id)
 			return { status: 409, message: "This turn already has a reply." };
 		const text = formatReply(request.annotations, request.reply);
 		if (!text) return { status: 400, message: "Nothing to send." };
-		if (request.action === "editor") {
+		return deliver(text, request.action);
+	}
+
+	/** Send a reply to the agent, or place it in the editor when asked or when Pi is busy. */
+	function deliver(text: string, action: "send" | "editor"): ReplyResult {
+		const ctx = context;
+		if (!ctx) return { status: 503, message: "Pi is not ready." };
+		if (action === "editor") {
 			insertInEditor(ctx, text);
 			return { status: 200, message: "Placed in Pi's editor." };
 		}
@@ -140,6 +151,38 @@ export default function annotate(pi: ExtensionAPI) {
 		turn = undefined;
 		pi.sendUserMessage(text);
 		return { status: 200, message: "Sent." };
+	}
+
+	/** Session fields the hub shows. */
+	function describe(ctx: ExtensionContext) {
+		return { name: pi.getSessionName() ?? "", cwd: ctx.cwd, terminalWindow };
+	}
+
+	/** Connect to the session hub when it runs. Called again at each turn, so a restarted hub is found. */
+	function connect(ctx: ExtensionContext): Promise<net.Socket | undefined> {
+		if (hub && !hub.destroyed) return Promise.resolve(hub);
+		connecting ??= connectHub()
+			.then((socket) => {
+				if (!socket) return undefined;
+				hub = socket;
+				socket.on("error", () => {});
+				socket.on("close", () => {
+					if (hub === socket) hub = undefined;
+				});
+				readMessages(socket, (message) => {
+					if (message.type !== "deliver" || typeof message.text !== "string") return;
+					const action = message.action === "editor" ? "editor" : "send";
+					const result = deliver(message.text, action);
+					writeMessage(socket, { type: "result", requestId: message.requestId, ...result });
+				});
+				const sessionId = ctx.sessionManager.getSessionId();
+				// A turn still waiting from before the hub (re)started joins its queue.
+				const waiting = Boolean(turn?.blocks.length) && ctx.isIdle();
+				writeMessage(socket, { type: "hello", sessionId, ...describe(ctx), turn: waiting ? turn : undefined, waiting, working: !ctx.isIdle() });
+				return socket;
+			})
+			.finally(() => (connecting = undefined));
+		return connecting;
 	}
 
 	function launch(url: string, ctx: ExtensionContext) {
@@ -211,7 +254,7 @@ export default function annotate(pi: ExtensionAPI) {
 		await niriAction("set-window-urgent", "--id", String(window.id));
 	}
 
-	/** Desktop notification whose Open action focuses the window. */
+	/** Desktop notification whose Open action focuses the window, or shows the turn in the hub. */
 	function notifyFinished(ctx: ExtensionContext, windowTitle: string) {
 		notification?.kill();
 		const name = pi.getSessionName() || path.basename(ctx.cwd);
@@ -224,7 +267,9 @@ export default function annotate(pi: ExtensionAPI) {
 			if (notification === child) notification = undefined;
 		});
 		child.stdout?.on("data", (data: Buffer) => {
-			if (data.toString().trim() === "open") focus(windowTitle).catch(() => {});
+			if (data.toString().trim() !== "open") return;
+			if (hub) writeMessage(hub, { type: "show", ...describe(ctx) });
+			else focus(windowTitle).catch(() => {});
 		});
 		child.unref();
 	}
@@ -247,6 +292,7 @@ export default function annotate(pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		context = ctx;
 		await rememberTerminal().catch(() => {});
+		await connect(ctx);
 	});
 
 	pi.on("agent_start", async (_event, ctx) => {
@@ -254,6 +300,8 @@ export default function annotate(pi: ExtensionAPI) {
 		notification?.kill();
 		// A prompt submitted in the terminal leaves it focused; a reply from the page does not.
 		await rememberTerminal().catch(() => {});
+		const linked = await connect(ctx);
+		if (linked) writeMessage(linked, { type: "working", ...describe(ctx) });
 		// The page closes itself while the agent works, so the next turn opens a new window.
 		launchedAt = 0;
 		if (server) (await server).publish({ state: "working", title: title(ctx) });
@@ -263,6 +311,15 @@ export default function annotate(pi: ExtensionAPI) {
 		context = ctx;
 		if (!ctx.hasUI) return;
 		const latest = lastTurn(ctx.sessionManager.getBranch());
+		const linked = await connect(ctx);
+		if (linked) {
+			// The hub queues the turn; a turn-end only notifies, and the hub's keys open the window.
+			const waiting = hasText(latest) && !event.aborted;
+			turn = waiting ? latest : undefined;
+			writeMessage(linked, { type: "turn", ...describe(ctx), turn: waiting ? latest : undefined, waiting });
+			if (waiting) notifyFinished(ctx, title(ctx));
+			return;
+		}
 		if (!hasText(latest)) return;
 		turn = latest;
 		const state: PageState = { state: "turn", title: title(ctx), turn: latest };
@@ -277,6 +334,8 @@ export default function annotate(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		cancelDictation();
 		notification?.kill();
+		hub?.end();
+		hub = undefined;
 		const closing = server;
 		server = undefined;
 		context = undefined;
@@ -302,6 +361,11 @@ export default function annotate(pi: ExtensionAPI) {
 			if (words.length === 1 && words[0] === "new") {
 				// An empty turn: replies must name its ID, and it has nothing to annotate.
 				turn = { id: `new-${randomBytes(4).toString("hex")}`, blocks: [] };
+				const linked = await connect(ctx);
+				if (linked) {
+					writeMessage(linked, { type: "show", ...describe(ctx), compose: turn.id });
+					return;
+				}
 				launchedAt = 0;
 				await show(ctx, { state: "compose", title: title(ctx), id: turn.id }, true);
 				return;
@@ -316,6 +380,11 @@ export default function annotate(pi: ExtensionAPI) {
 				return;
 			}
 			turn = latest;
+			const linked = await connect(ctx);
+			if (linked) {
+				writeMessage(linked, { type: "show", ...describe(ctx), turn: latest, waiting: true });
+				return;
+			}
 			launchedAt = 0;
 			await show(ctx, { state: "turn", title: title(ctx), turn: latest }, true);
 		},

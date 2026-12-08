@@ -13,6 +13,7 @@
   "files": [
     "assets/",
     "extensions/",
+    "hub/",
     "packages/pi-clm/",
     "scripts/",
     "skills/",

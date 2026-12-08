@@ -266,6 +266,28 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   annotation window to do so." `/annotate new` opens the window without a turn and
   starts dictating the reply. See [decision 006](../decisions/006-annotate-extension.md).
 
+## Version 19: Session hub
+
+- **C31, one hub for annotation and sessions:** The user asked for a key that opens
+  the next annotate window waiting for a reply, for the turn-end hook to do nothing
+  beyond its notification, and for a hotkey that shows the annotate window "occupying
+  the same area of screen that the YouTube fuel window does." They also asked for a
+  custom UI, opened by another hotkey, that manages projects, sessions, and their Pi
+  processes, where a new session opens the `/annotate new` view and a toggle hotkey
+  shows the focused session's Pi in a terminal. The user approved a hub design and
+  chose: `Mod+N` for the next longest-waiting turn, `Mod+P` for the one before, and
+  `Mod+K` for the manager; projects from existing sessions, every folder in `~/dev`,
+  and folders added by hand; YouTube turned off when the window appears and left off
+  after a reply, because they may do something else while the agent works; the toggle
+  acting on the session the hub window shows; a systemd user service; hub sessions
+  may end with the hub; the hub in this repository. This revises C24: the window no
+  longer opens tiled beside the terminal when a turn ends. The user then moved all
+  hub keys to their hyper combination (`Ctrl+Alt+Shift`), added `A` to toggle the
+  window on or off from anywhere (with `N`, `P`, and `K` also opening it), chose
+  `Backslash` for the terminal toggle, and allowed changing their niri config only
+  through an included KDL file, plus installing the systemd user service. See
+  [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

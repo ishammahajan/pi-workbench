@@ -1,0 +1,17 @@
+[Unit]
+Description=Pi session hub: shared annotate window and session manager
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# node is resolved through the user manager's PATH.
+ExecStart=/usr/bin/env node /home/ishamm/dev/utils/pi-workbench/hub/main.ts
+# Sessions started by the hub end with it (C31).
+ExecStopPost=-/usr/bin/env tmux -L pi-hub kill-server
+# GEMINI_API_KEY for dictation, when it is not in ~/.pi/agent/.env.
+EnvironmentFile=-%h/.config/pi-hub/env
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -37,6 +37,8 @@ let current = -1;
 /** @type {string | null} */
 let turnId = null;
 let waiting = true;
+/** The session hub's shared window stays open between turns. */
+let hub = false;
 
 /** @param {string} text @param {boolean} [error] */
 function showResult(text, error = false) {
@@ -189,10 +191,72 @@ function renderBlock(block) {
 	return details;
 }
 
+/**
+ * The hub's session manager: projects with their sessions, each opened or started
+ * with a click or with `j`/`k` and `Enter`.
+ * @param {any[]} projects
+ */
+function renderManager(projects) {
+	units = [];
+	current = -1;
+	const header = make("section", "manager-add");
+	const folder = /** @type {HTMLInputElement} */ (make("input"));
+	folder.placeholder = "Add a project folder, such as ~/notes";
+	folder.setAttribute("aria-label", "Project folder");
+	folder.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" || !folder.value.trim()) return;
+		event.preventDefault();
+		managerAction({ action: "add", folder: folder.value.trim() });
+	});
+	header.append(make("h2", "", "Projects"), folder);
+	const sections = projects.map((project) => {
+		const section = make("section", "project");
+		const start = make("button", "entry new-session", `${project.name}  +  new session`);
+		start.title = project.path;
+		start.addEventListener("click", () => managerAction({ action: "new", folder: project.path }));
+		units.push(start);
+		section.append(start);
+		for (const session of project.sessions.slice(0, 8)) {
+			const label = session.name || session.firstMessage || session.id;
+			const when = new Date(session.modified).toLocaleString();
+			const entry = make("button", `entry session ${session.status}`);
+			entry.append(make("span", "status-dot", session.status), make("span", "label", label), make("span", "when", when));
+			entry.addEventListener("click", () => managerAction({ action: "open", id: session.id }));
+			units.push(entry);
+			section.append(entry);
+		}
+		return section;
+	});
+	turnView.replaceChildren(header, ...sections);
+	select(0);
+	turnView.focus({ preventScroll: true });
+}
+
+/** @param {object} body */
+async function managerAction(body) {
+	try {
+		const response = await post("action", body);
+		const message = await response.text();
+		if (!response.ok || message) showResult(message, !response.ok);
+	} catch (error) {
+		showResult(`Could not reach the hub: ${error instanceof Error ? error.message : error}`, true);
+	}
+}
+
 /** @param {any} state */
 function render(state) {
 	document.title = state.title;
-	if (state.state === "turn") {
+	hub = Boolean(state.hub);
+	document.body.classList.toggle("manager", state.state === "manager");
+	if (state.notice) showResult(state.notice);
+	if (state.state === "manager") {
+		waiting = true;
+		turnId = null;
+		clearDraft();
+		turnView.classList.remove("stale");
+		renderManager(state.projects);
+		status.textContent = "Sessions. j/k move, Enter opens, Ctrl+Alt+Shift+N shows the next waiting turn.";
+	} else if (state.state === "turn") {
 		waiting = false;
 		turnView.classList.remove("stale");
 		if (state.turn.id !== turnId) {
@@ -224,7 +288,8 @@ function render(state) {
 		status.textContent = "Dictate a new message below.";
 	} else if (state.state === "working") {
 		// The window has nothing to answer while the agent works; the next turn opens a new one.
-		close();
+		// The hub's window stays and shows the next waiting turn instead.
+		if (!hub) close();
 		waiting = true;
 		turnId = null;
 		turnView.classList.add("stale");
@@ -326,7 +391,7 @@ async function submit(action) {
 		showResult(message, !response.ok);
 		if (response.ok) {
 			clearDraft();
-			close();
+			if (!hub) close();
 		}
 	} catch (error) {
 		showResult(`Could not reach Pi: ${error instanceof Error ? error.message : error}`, true);
@@ -444,6 +509,15 @@ document.addEventListener("keydown", (event) => {
 		return;
 	}
 	if (event.ctrlKey || event.metaKey || event.altKey || target.isContentEditable) return;
+	if (document.body.classList.contains("manager")) {
+		if (target instanceof HTMLInputElement) return;
+		if (event.key === "j") select(current + 1);
+		else if (event.key === "k") select(current - 1);
+		else if (event.key === "Enter" || event.key === "l") units[current]?.click();
+		else return;
+		event.preventDefault();
+		return;
+	}
 	if (event.key === "j") select(current + 1);
 	else if (event.key === "k") select(current - 1);
 	else if (event.key === "J") select(nextText(1));

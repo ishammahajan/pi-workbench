@@ -124,6 +124,21 @@ tool output are shown but cannot be annotated.
 The page is served on `127.0.0.1` behind a random token. Needs Pi 1.6.1 or newer.
 See [decision 006](docs/decisions/006-annotate-extension.md).
 
+### Session hub
+
+The hub (`hub/`) is a user service that shares one annotate window among all Pi
+sessions and manages projects and sessions. When it runs, the extension only sends a
+notification at a turn end; the window opens by hotkey, floating over the area `ytf`
+uses, and turns YouTube off.
+
+1. `systemctl --user enable --now <repo>/hub/pi-hub.service`
+2. Add `include "<repo>/hub/niri.kdl"` as the last line of `~/.config/niri/config.kdl`.
+3. For dictation, put `GEMINI_API_KEY` in `~/.config/pi-hub/env` or `~/.pi/agent/.env`.
+
+Keys (`Ctrl+Alt+Shift` +): `N` next waiting turn, `P` previous, `K` manager, `A` toggle
+the window, `Backslash` toggle the shown session's terminal. Sessions started from the
+manager run in `tmux -L pi-hub`. See [decision 010](docs/decisions/010-session-hub.md).
+
 ## Replace the global profile when ready
 
 After trying the local profile, close Pi sessions using either profile and run:

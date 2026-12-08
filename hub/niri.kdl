@@ -1,0 +1,30 @@
+// niri rules and keys for the Pi session hub. Included at the end of
+// ~/.config/niri/config.kdl, after its own binds, so these keys replace earlier ones:
+//   include "/home/ishamm/dev/utils/pi-workbench/hub/niri.kdl"
+// Ctrl+Alt+Shift+N here replaces the DMS scratchpad key, and Ctrl+Alt+Shift+P the
+// hyprpicker key, from the main config.
+
+// The hub window and the session terminal open floating, like ytf; the hub sizes them.
+window-rule {
+    match app-id=r#"^chrome-127\.0\.0\.1__hub[0-9a-f]{32}_-Default$"#
+    match app-id=r#"^com\.pi\.hub\.terminal$"#
+    open-floating true
+}
+
+binds {
+    Ctrl+Alt+Shift+N hotkey-overlay-title="Pi hub: next waiting turn" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "next";
+    }
+    Ctrl+Alt+Shift+P hotkey-overlay-title="Pi hub: previous waiting turn" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "previous";
+    }
+    Ctrl+Alt+Shift+K hotkey-overlay-title="Pi hub: sessions" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "manager";
+    }
+    Ctrl+Alt+Shift+A hotkey-overlay-title="Pi hub: show or hide" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "toggle";
+    }
+    Ctrl+Alt+Shift+Backslash hotkey-overlay-title="Pi hub: session terminal" {
+        spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "terminal";
+    }
+}

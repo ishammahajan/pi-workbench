@@ -16,6 +16,8 @@ import { startServer } from "../extensions/annotate/server.ts";
 import { formatReply, hasText, lastTurn } from "../extensions/annotate/turn.ts";
 
 const extensionRoot = fileURLToPath(new URL("../extensions/annotate/", import.meta.url));
+// These tests cover the extension without a session hub, even when one runs on this machine.
+process.env.PI_HUB_SOCKET = path.join(tmpdir(), "pi-annotate-test-no-hub.sock");
 
 function message(id: string, value: object): SessionEntry {
 	return { type: "message", id, parentId: null, timestamp: "", message: value } as unknown as SessionEntry;

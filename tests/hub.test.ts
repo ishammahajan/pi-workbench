@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test, { type TestContext } from "node:test";
+import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
+import annotate from "../extensions/annotate/index.ts";
+import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
+import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
+
+const hubMain = fileURLToPath(new URL("../hub/main.ts", import.meta.url));
+
+function temporary(t: TestContext, prefix: string) {
+	const directory = fs.mkdtempSync(path.join(tmpdir(), prefix));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+async function waitFor<T>(read: () => T | undefined | Promise<T | undefined>, timeout = 8000): Promise<T> {
+	const end = Date.now() + timeout;
+	for (;;) {
+		const value = await read();
+		if (value !== undefined) return value;
+		if (Date.now() > end) throw new Error("timed out");
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+function writeSession(sessionDir: string, cwd: string, id: string, lines: object[]) {
+	const folder = path.join(sessionDir, `--${cwd.replaceAll("/", "-")}--`);
+	fs.mkdirSync(folder, { recursive: true });
+	const entries = [{ type: "session", version: 3, id, timestamp: "", cwd }, ...lines];
+	fs.writeFileSync(path.join(folder, `t_${id}.jsonl`), entries.map((entry) => JSON.stringify(entry)).join("\n"));
+}
+
+test("projects come from sessions, the dev folder, and added folders", (t) => {
+	const root = temporary(t, "pi-hub-projects-");
+	const sessionDir = path.join(root, "sessions");
+	const devRoot = path.join(root, "dev");
+	const used = path.join(devRoot, "utils", "used");
+	fs.mkdirSync(used, { recursive: true });
+	fs.mkdirSync(path.join(devRoot, "class", "unused"), { recursive: true });
+	const added = path.join(root, "notes");
+	fs.mkdirSync(added);
+	writeSession(sessionDir, used, "s1", [
+		{ type: "message", message: { role: "user", content: [{ type: "text", text: "Fix  the\nbug" }] } },
+		{ type: "session_info", name: "Bug fix" },
+	]);
+	writeSession(sessionDir, path.join(root, "gone"), "s2", []);
+
+	const sessions = scanSessions(sessionDir);
+	assert.deepEqual(
+		sessions.map(({ id, name, firstMessage }) => ({ id, name, firstMessage })).sort((a, b) => a.id.localeCompare(b.id)),
+		[
+			{ id: "s1", name: "Bug fix", firstMessage: "Fix the bug" },
+			{ id: "s2", name: undefined, firstMessage: "" },
+		],
+	);
+	const projects = listProjects(sessions, [...devFolders(devRoot), added]);
+	assert.deepEqual(
+		projects.map((project) => [project.name, project.sessions.map((session) => session.id)]),
+		[
+			["used", ["s1"]],
+			["notes", []],
+			["unused", []],
+		],
+		"sessions in missing folders are left out; projects with sessions come first",
+	);
+});
+
+function fakePi(sessionId: string, cwd: string) {
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+	const sent: string[] = [];
+	const pi = {
+		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
+		registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+			commands.set(name, command),
+		exec: async () => ({ code: 1, stdout: "", stderr: "", killed: false, truncated: false }),
+		getSessionName: () => undefined,
+		sendUserMessage: (text: string) => sent.push(text),
+	};
+	annotate(pi as unknown as ExtensionAPI);
+	const ctx = {
+		hasUI: true,
+		cwd,
+		isIdle: () => true,
+		sessionManager: {
+			getBranch: () => [
+				{ type: "message", id: "u1", message: { role: "user", content: "question" } },
+				{ type: "message", id: "a1", message: { role: "assistant", content: [{ type: "text", text: "Answer." }] } },
+			] as unknown as SessionEntry[],
+			getSessionId: () => sessionId,
+		},
+		ui: { notify: () => {}, getEditorText: () => "", setEditorText: () => {} },
+	};
+	return { handlers, commands, sent, ctx };
+}
+
+function hubCommand(socketPath: string, name: string) {
+	return new Promise<unknown>(async (resolve, reject) => {
+		const socket = await connectHub(socketPath);
+		if (!socket) return reject(new Error("hub not running"));
+		readMessages(socket, (message) => {
+			if (message.type === "done") resolve(message.error);
+		});
+		writeMessage(socket, { type: "command", name });
+	});
+}
+
+function latestState(url: string) {
+	const states: { state: string; [key: string]: unknown }[] = [];
+	const request = http.get(new URL("events", url), (response) => {
+		response.setEncoding("utf8");
+		response.on("data", (chunk: string) => {
+			for (const line of chunk.split("\n"))
+				if (line.startsWith("data: ")) states.push(JSON.parse(line.slice("data: ".length)));
+		});
+	});
+	return { states, close: () => request.destroy() };
+}
+
+function post(url: string, route: string, value: unknown) {
+	return new Promise<{ status: number; body: string }>((resolve, reject) => {
+		const target = new URL(route, url);
+		const outgoing = http.request(
+			target,
+			{ method: "POST", headers: { "Content-Type": "application/json", Origin: target.origin } },
+			(response) => {
+				let body = "";
+				response.setEncoding("utf8");
+				response.on("data", (chunk) => (body += chunk));
+				response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+			},
+		);
+		outgoing.on("error", reject);
+		outgoing.end(JSON.stringify(value));
+	});
+}
+
+test("the hub queues a finished turn, shows it on the next key, and delivers the reply", async (t) => {
+	const root = temporary(t, "pi-hub-");
+	const socketPath = path.join(root, "hub.sock");
+	const record = path.join(root, "url");
+	const browser = path.join(root, "browser");
+	fs.writeFileSync(browser, `#!/bin/sh\nfor a; do case "$a" in --app=*) printf %s "\${a#--app=}" > "${record}";; esac; done\n`, {
+		mode: 0o755,
+	});
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		PI_HUB_SOCKET: socketPath,
+		PI_HUB_BROWSER: browser,
+		PI_CODING_AGENT_DIR: path.join(root, "agent"),
+		PI_HUB_DEV_ROOT: path.join(root, "dev"),
+		XDG_DATA_HOME: path.join(root, "data"),
+		PATH: `${root}:${process.env.PATH}`,
+	};
+	delete env.NIRI_SOCKET;
+	delete env.GEMINI_API_KEY;
+	// ytf is optional; a stub keeps the real one out of the test.
+	fs.writeFileSync(path.join(root, "ytf"), "#!/bin/sh\n", { mode: 0o755 });
+	const hub: ChildProcess = spawn(process.execPath, [hubMain], { env, stdio: "ignore" });
+	t.after(() => hub.kill());
+	await waitFor(() => (fs.existsSync(socketPath) ? true : undefined));
+
+	const previous = process.env.PI_HUB_SOCKET;
+	process.env.PI_HUB_SOCKET = socketPath;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_HUB_SOCKET;
+		else process.env.PI_HUB_SOCKET = previous;
+	});
+	const { handlers, sent, ctx } = fakePi("session-1", root);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	await handlers.get("session_start")!({}, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+
+	assert.equal(await hubCommand(socketPath, "next"), "");
+	const url = await waitFor(() => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") : undefined));
+	const stream = latestState(url);
+	t.after(() => stream.close());
+	const shown = await waitFor(() => stream.states.at(-1));
+	assert.equal(shown.state, "turn");
+	assert.equal(shown.hub, true);
+	assert.equal((shown.turn as { id: string }).id, "a1");
+
+	const reply = await post(url, "reply", { turnId: "a1", action: "send", reply: "Thanks.", annotations: [] });
+	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);
+	assert.deepEqual(sent, ["Thanks."]);
+	assert.equal((await post(url, "reply", { turnId: "a1", action: "send", reply: "Again.", annotations: [] })).status, 409);
+
+	assert.equal(await hubCommand(socketPath, "manager"), "");
+	const manager = await waitFor(() => stream.states.find((state) => state.state === "manager"));
+	const projects = manager.projects as { path: string; sessions: { id: string; status: string }[] }[];
+	assert.deepEqual(
+		projects.find((project) => project.path === root)?.sessions.map(({ id, status }) => [id, status]),
+		[["session-1", "idle"]],
+	);
+	assert.equal(await hubCommand(socketPath, "terminal"), "", "the terminal key without a session shows a notice");
+});
