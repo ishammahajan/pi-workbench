@@ -1,7 +1,7 @@
 # 010: Session hub
 
-Status: design approved by the user (C31). First implementation built and installed
-locally; live acceptance with real Pi sessions is pending.
+Status: accepted. The user approved the design (C31) and, after live use and fixes,
+accepted the implementation with its tray icon (C32).
 
 Authority: C31 in the [intent history](../intent/changes.md). This revises the
 window behavior of [decision 006](006-annotate-extension.md) (C24).

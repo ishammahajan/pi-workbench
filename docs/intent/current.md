@@ -151,7 +151,7 @@ notification and a focus hotkey (C24), and closes after a response. Blocks of te
 on directly and selected with the keyboard (C19). Comments and the reply can be
 dictated with live Gemini transcription that cleans up filler words and spoken edits
 (C29). `/annotate new` opens the window without a turn to dictate a first message
-(C30). A session hub (C31), built and pending live acceptance, replaces the per-turn window
+(C30). A session hub (C31), accepted by the user with a tray icon of waiting turns (C32), replaces the per-turn window
 with one shared window opened by hotkey and adds a project and session manager; see
 [decision 010](../decisions/010-session-hub.md). It ships in this
 repository and is copied into the profile's `extensions/` directory. Live acceptance
