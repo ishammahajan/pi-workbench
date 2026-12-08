@@ -1,6 +1,6 @@
 # Current intent
 
-Version: 16. Status: confirmed substance and explicit user directions, including
+Version: 17. Status: confirmed substance and explicit user directions, including
 approved native instruction delivery, whole-profile installation, a default Claude Code provider extension, basic tool guidance, personal profile
 extensions, a turn annotation extension, web access, and in-place updates. Wording and remaining
 implementation choices stay open to review.
@@ -148,7 +148,10 @@ comment on parts of it while replying (C18). It opens automatically, sends from 
 browser, annotates text only, and shows thinking and tool output. The window opens
 tiled and unfocused next to the session's terminal when a turn ends, with a
 notification and a focus hotkey (C24), and closes after a response. Blocks of text can be commented
-on directly and selected with the keyboard (C19). It ships in this
+on directly and selected with the keyboard (C19). Comments and the reply can be
+dictated with live Gemini transcription that cleans up filler words and spoken edits
+(C29). `/annotate new` opens the window without a turn to dictate a first message
+(C30). It ships in this
 repository and is copied into the profile's `extensions/` directory. Live acceptance
 remains open. See [decision 006](../decisions/006-annotate-extension.md).
 

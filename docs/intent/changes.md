@@ -246,6 +246,26 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   [decision 009](../decisions/009-bundled-clm.md). This supersedes the C27 statement
   that Workbench does not declare CLM.
 
+## Version 17: Gemini dictation
+
+- **C29, live transcription with Gemini:** After web research ranked Deepgram Nova-3
+  well behind newer live models, the user chose Gemini, does not care about a free
+  tier, set `GEMINI_API_KEY` in their shell, and asked for `gemini-4-live` and
+  SMART mode "if supported". A live test showed `gemini-4-live` sends only a final
+  transcript, with no text while speaking, so dictation uses
+  `gemini-3.5-transcribe-live`, which streams interim text and supports SMART mode.
+  SMART mode removes filler words and applies spoken edits such as "delete that". This
+  revises C22's Deepgram choice and its "no LLM cleanup" choice, and supersedes the
+  C24 Deepgram tuning. See [decision 006](../decisions/006-annotate-extension.md).
+
+## Version 18: Dictating a first message
+
+- **C30, `/annotate new`:** `/annotate` needs a previous turn, so it cannot be used in
+  a fresh session. The user asked for a command that triggers dictation for the first
+  message: "I still want to give my requirements using the STT model and use the
+  annotation window to do so." `/annotate new` opens the window without a turn and
+  starts dictating the reply. See [decision 006](../decisions/006-annotate-extension.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

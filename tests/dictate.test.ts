@@ -5,16 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { WebSocketServer } from "ws";
-import { joinSegments, keyName, readKey, startDictation } from "../extensions/annotate/dictate.ts";
+import { keyName, model, readKey, startDictation } from "../extensions/annotate/dictate.ts";
 
-test("segments after a pause continue the sentence unless it ended", () => {
-	assert.equal(
-		joinSegments(["So the build", "Fails on", "API calls.", "Next one?", "I think", "Maybe", ""]),
-		"So the build fails on API calls. Next one? I think maybe",
-	);
-});
-
-test("the Deepgram key comes from the environment, then the profile's .env", (t) => {
+test("the Gemini key comes from the environment, then the profile's .env", (t) => {
 	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-annotate-key-"));
 	const previous = process.env[keyName];
 	t.after(() => {
@@ -31,30 +24,29 @@ test("the Deepgram key comes from the environment, then the profile's .env", (t)
 	assert.equal(readKey(directory), "from-env");
 });
 
-test("dictation streams audio to Deepgram and reports interim and final text", async (t) => {
-	const server = new WebSocketServer({ port: 0, handleProtocols: (protocols) => [...protocols][0] });
+test("dictation streams audio to Gemini and reports interim and final text", async (t) => {
+	const server = new WebSocketServer({ port: 0 });
 	t.after(() => server.close());
 	await new Promise((resolve) => server.once("listening", resolve));
 	const port = (server.address() as { port: number }).port;
 
-	const seen = { url: "", protocols: "", bytes: 0 };
+	const seen = { url: "", messages: [] as Record<string, any>[], bytes: 0 };
 	server.on("connection", (socket, request) => {
 		seen.url = request.url ?? "";
-		seen.protocols = String(request.headers["sec-websocket-protocol"]);
-		const result = (transcript: string, isFinal: boolean) =>
-			socket.send(JSON.stringify({ type: "Results", is_final: isFinal, channel: { alternatives: [{ transcript }] } }));
-		socket.on("message", (data, isBinary) => {
-			if (isBinary) {
+		const content = (serverContent: unknown) => socket.send(JSON.stringify({ serverContent }));
+		socket.on("message", (data) => {
+			const message = JSON.parse(String(data));
+			seen.messages.push(message);
+			if (message.setup) socket.send(JSON.stringify({ setupComplete: {} }));
+			const audio = message.realtimeInput?.audio;
+			if (audio) {
 				if (!seen.bytes) {
-					result("hello", false);
-					result("hello there", true);
-					result("general", false);
+					content({ interimInputTranscription: { text: "Um, hello" } });
+					content({ interimInputTranscription: { text: "Hello there. Delete that." } });
 				}
-				seen.bytes += (data as Buffer).length;
-			} else if (JSON.parse(String(data)).type === "CloseStream") {
-				result("general kenobi", true);
-				socket.close(1000);
+				seen.bytes += Buffer.from(audio.data, "base64").length;
 			}
+			if (message.realtimeInput?.activityEnd) content({ inputTranscription: { text: "General Kenobi." } });
 		});
 	});
 
@@ -63,27 +55,30 @@ test("dictation streams audio to Deepgram and reports interim and final text", a
 		const dictation = startDictation({
 			key: "secret",
 			keyterms: ["dist/config.js"],
-			url: `ws://127.0.0.1:${port}/v1/listen`,
+			url: `ws://127.0.0.1:${port}/ws`,
 			// One second of silence at 16 kHz, 16-bit mono.
 			record: () => spawn(process.execPath, ["-e", "process.stdout.write(Buffer.alloc(32000)); setInterval(() => {}, 1000)"]),
 			onText: (text) => {
 				texts.push(text);
-				if (text === "hello there general") dictation.stop();
+				if (text.endsWith("Delete that.")) dictation.stop();
 			},
 			onEnd: resolve,
 		});
 	});
 	assert.equal(await ended, undefined);
-	const query = new URL(seen.url, "ws://x").searchParams;
-	assert.equal(query.get("model"), "nova-3");
-	assert.equal(query.get("language"), "multi");
-	assert.equal(query.get("endpointing"), "100");
-	assert.deepEqual(query.getAll("language_hint"), ["en", "hi"]);
-	assert.equal(query.get("sample_rate"), "16000");
-	assert.deepEqual(query.getAll("keyterm"), ["dist/config.js"]);
-	assert.equal(seen.protocols, "token, secret");
+	assert.equal(new URL(seen.url, "ws://x").searchParams.get("key"), "secret");
+	const setup = seen.messages[0]?.setup;
+	assert.equal(setup.model, `models/${model}`);
+	assert.deepEqual(setup.generationConfig.responseModalities, ["TEXT"]);
+	assert.deepEqual(setup.inputAudioTranscription, {
+		languageCodes: ["en-IN", "hi-IN"],
+		customVocabulary: ["dist/config.js"],
+		mode: "SMART",
+	});
+	assert.equal(setup.realtimeInputConfig.automaticActivityDetection.disabled, true);
+	assert.ok(seen.messages[1]?.realtimeInput?.activityStart, "activity starts before audio");
 	assert.ok(seen.bytes > 0);
-	assert.deepEqual(texts, ["hello", "hello there", "hello there general", "hello there general kenobi"]);
+	assert.deepEqual(texts, ["Um, hello", "Hello there. Delete that.", "General Kenobi."]);
 });
 
 test("a failed connection ends dictation with an error", async () => {
@@ -97,5 +92,5 @@ test("a failed connection ends dictation with an error", async () => {
 			onEnd: resolve,
 		}),
 	);
-	assert.match(error ?? "", /Deepgram/);
+	assert.match(error ?? "", /Gemini/);
 });

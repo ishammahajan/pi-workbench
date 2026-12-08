@@ -285,9 +285,10 @@ export default function annotate(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("annotate", {
-		description: "Annotate the last agent turn in a browser window; `auto on|off` sets opening after each turn",
+		description:
+			"Annotate the last agent turn in a browser window; `new` dictates a new message there; `auto on|off` sets opening after each turn",
 		getArgumentCompletions: (prefix) => {
-			const items = ["auto on", "auto off"].filter((value) => value.startsWith(prefix));
+			const items = ["new", "auto on", "auto off"].filter((value) => value.startsWith(prefix));
 			return items.length ? items.map((value) => ({ value, label: value })) : null;
 		},
 		handler: async (args, ctx) => {
@@ -298,13 +299,20 @@ export default function annotate(pi: ExtensionAPI) {
 				ctx.ui.notify(`Annotate opens after each turn: ${auto ? "on" : "off"}.`, "info");
 				return;
 			}
+			if (words.length === 1 && words[0] === "new") {
+				// An empty turn: replies must name its ID, and it has nothing to annotate.
+				turn = { id: `new-${randomBytes(4).toString("hex")}`, blocks: [] };
+				launchedAt = 0;
+				await show(ctx, { state: "compose", title: title(ctx), id: turn.id }, true);
+				return;
+			}
 			if (words.length) {
-				ctx.ui.notify("Usage: /annotate [auto on|off]", "warning");
+				ctx.ui.notify("Usage: /annotate [new | auto on|off]", "warning");
 				return;
 			}
 			const latest = lastTurn(ctx.sessionManager.getBranch());
 			if (!hasText(latest)) {
-				ctx.ui.notify("The last turn has no text to annotate.", "warning");
+				ctx.ui.notify("The last turn has no text to annotate. Use /annotate new to write a new message.", "warning");
 				return;
 			}
 			turn = latest;

@@ -170,16 +170,18 @@ async function waitFor<T>(read: () => T | undefined, timeout = 5000): Promise<T>
 
 function fakePi() {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: string[] = [];
 	const pi = {
 		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
-		registerCommand: () => {},
+		registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+			commands.set(name, command),
 		exec: async () => ({ code: 1, stdout: "", stderr: "", killed: false, truncated: false }),
 		getSessionName: () => undefined,
 		sendUserMessage: (text: string) => sent.push(text),
 	};
 	annotate(pi as unknown as ExtensionAPI);
-	return { handlers, sent };
+	return { handlers, commands, sent };
 }
 
 function fakeContext(entries: SessionEntry[]) {
@@ -238,6 +240,38 @@ test("a settled turn opens the page, and a reply from it reaches Pi", async (t) 
 	assert.equal(busy.status, 202);
 	assert.equal(state.editor, "draft\n\nLater.");
 	assert.equal(sent.length, 1);
+});
+
+/** The first state the page's event stream sends. */
+function firstState(url: string): Promise<{ state: string; id?: string }> {
+	return new Promise((resolve, reject) => {
+		http
+			.get(new URL("events", url), (response) => {
+				response.setEncoding("utf8");
+				response.once("data", (chunk: string) => {
+					response.destroy();
+					resolve(JSON.parse(chunk.replace(/^data: /, "")));
+				});
+			})
+			.on("error", reject);
+	});
+}
+
+test("/annotate new opens a page for a new message in a fresh session", async (t) => {
+	const browserUrl = recordingBrowser(t);
+	const { handlers, commands, sent } = fakePi();
+	const { ctx } = fakeContext([]);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+
+	await commands.get("annotate")!.handler("new", ctx);
+	const url = await waitFor(browserUrl);
+	const state = await firstState(url);
+	assert.equal(state.state, "compose");
+	assert.ok(state.id);
+	const reply = await post(url, { turnId: state.id, action: "send", reply: "Build it.", annotations: [] });
+	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);
+	assert.deepEqual(sent, ["Build it."]);
+	assert.equal((await post(url, { turnId: state.id, action: "send", reply: "again", annotations: [] })).status, 409);
 });
 
 test("Pi loads the annotate extension with zero errors", async (t) => {

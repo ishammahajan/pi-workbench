@@ -9,7 +9,9 @@ import type { Annotation, Turn } from "./turn.ts";
 export type PageState =
 	| { state: "idle"; title: string }
 	| { state: "working"; title: string }
-	| { state: "turn"; title: string; turn: Turn };
+	| { state: "turn"; title: string; turn: Turn }
+	/** A new message with no turn to annotate, dictated from the start. `id` plays the turn ID's role. */
+	| { state: "compose"; title: string; id: string };
 
 export interface ReplyRequest {
 	turnId: string;

@@ -98,8 +98,9 @@ the general reply, and Enter in a comment or the reply returns to the blocks
 as you move. A `---` rule separates the comments from the general reply.
 
 `L` dictates a comment on the selected text block and `H` dictates the general reply,
-with live Deepgram Nova-3 transcription. Press `L` or `H` again to stop, or Esc to
-cancel. Set `DEEPGRAM_API_KEY` in the environment or in the profile's `.env`
+with live Gemini transcription (`gemini-3.5-transcribe-live` in SMART mode, which drops
+filler words and applies spoken edits such as "delete that"). Press `L` or `H` again
+to stop, or Esc to cancel. Set `GEMINI_API_KEY` in the environment or in the profile's `.env`
 (`~/.pi/agent/.env`, or `.pi-workbench/agent/.env` for the trial). Recording uses
 `pw-record` from PipeWire.
 Pi receives each excerpt as a Markdown quote followed by your comment. **To editor**
@@ -108,6 +109,9 @@ tool output are shown but cannot be annotated.
 
 - `/annotate` opens the window for the last turn; `/annotate auto off` stops automatic
   opening for the current process.
+- `/annotate new` opens the window with no turn and starts dictating the reply, so a
+  fresh session's first message can be spoken. Send or **To editor** delivers it.
+  `H` restarts dictation after a stop.
 - The window closes after a reply, or when the agent starts, and opens again when the
   next turn ends.
 - Under niri, once `~/.config/niri/config.kdl` includes `extensions/annotate/niri.kdl`

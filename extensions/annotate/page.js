@@ -208,6 +208,20 @@ function render(state) {
 			turnView.focus({ preventScroll: true });
 		}
 		status.textContent = "Agent finished. Comment on the reply or answer below.";
+	} else if (state.state === "compose") {
+		waiting = false;
+		turnView.classList.remove("stale");
+		if (state.id !== turnId) {
+			turnId = state.id;
+			clearDraft();
+			showResult("");
+			units = [];
+			current = -1;
+			turnView.replaceChildren(make("p", "placeholder", "New message. There is no turn to annotate."));
+			updateControls();
+			dictate(reply, []);
+		}
+		status.textContent = "Dictate a new message below.";
 	} else if (state.state === "working") {
 		// The window has nothing to answer while the agent works; the next turn opens a new one.
 		close();
@@ -326,13 +340,13 @@ const post = (route, body) =>
 
 /**
  * The field receiving live transcription, its text before dictation started, and
- * whether a stop is waiting for Deepgram's final results.
+ * whether a stop is waiting for Gemini's final transcript.
  * @type {{ field: HTMLTextAreaElement, before: string, stopping: boolean } | null}
  */
 let dictating = null;
 
 /**
- * Code spans in the agent's text near the dictation, for Deepgram to recognize as
+ * Code spans in the agent's text near the dictation, for Gemini to recognize as
  * key terms. Thinking and tool output render without `<code>`.
  * @param {Element} scope
  */

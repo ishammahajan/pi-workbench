@@ -4,16 +4,22 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 
 /** Environment variable, or `.env` entry in the Pi profile directory, holding the key. */
-export const keyName = "DEEPGRAM_API_KEY";
+export const keyName = "GEMINI_API_KEY";
+/** Gemini's live transcription model; `gemini-4-live` sends no interim text. */
+export const model = "gemini-3.5-transcribe-live";
 const sampleRate = 16_000;
-/** Most key terms sent to Deepgram, and the longest one. */
+/** 100 ms of 16-bit mono audio per message, as Google recommends. */
+const chunkBytes = sampleRate * 2 * 0.1;
+/** Most key terms sent to Gemini, and the longest one. Google advises at most 100. */
 export const maxKeyterms = 50;
 export const maxKeytermLength = 60;
-/** Dictation stops by itself after this long. */
+/** Dictation stops by itself after this long; Gemini sessions last at most 10 minutes. */
 const maxDurationMs = 5 * 60_000;
+/** How long to wait for the final transcript after stopping. */
+const finalTimeoutMs = 10_000;
 
 /**
- * Read the Deepgram key from the environment, then from `<agentDir>/.env`.
+ * Read the Gemini key from the environment, then from `<agentDir>/.env`.
  * The file is parsed, not loaded, so the key stays out of `process.env` and the
  * agent's child processes.
  */
@@ -27,7 +33,7 @@ export function readKey(agentDir: string): string | undefined {
 }
 
 export interface Dictation {
-	/** Finish: transcribe the audio already sent, then end. */
+	/** Finish: wait for the final, cleaned-up transcript, then end. */
 	stop(): void;
 	/** End at once, discarding the transcript. */
 	cancel(): void;
@@ -36,52 +42,36 @@ export interface Dictation {
 export interface DictationOptions {
 	key: string;
 	keyterms: readonly string[];
-	/** The transcript so far: final segments followed by the current interim one. */
+	/** The whole transcript so far; each call replaces the previous text. */
 	onText(text: string): void;
 	/** Called once, with an error message when dictation failed. */
 	onEnd(error?: string): void;
 	/** Raw 16-bit mono PCM source; defaults to `pw-record`. Replaceable for tests. */
 	record?: () => ChildProcess;
-	/** Deepgram endpoint; replaceable for tests. */
+	/** Gemini Live endpoint without the key; replaceable for tests. */
 	url?: string;
 }
 
-/**
- * Join transcript segments. Deepgram capitalizes the first word after each pause, so a
- * segment that continues a sentence starts lowercase. Words in capitals, such as "I"
- * or "API", keep their case.
- */
-export function joinSegments(segments: readonly string[]): string {
-	let text = "";
-	for (const segment of segments) {
-		if (!segment) continue;
-		const continues = text && !/[.?!]["')\]]*$/.test(text);
-		const piece = continues ? segment.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase()) : segment;
-		text = text ? `${text} ${piece}` : piece;
-	}
-	return text;
-}
+const liveUrl =
+	"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-function listenUrl(base: string, keyterms: readonly string[]): string {
-	const url = new URL(base);
-	for (const [name, value] of Object.entries({
-		model: "nova-3",
-		// Code-switching across Nova-3's languages, including Hindi; key terms still apply.
-		language: "multi",
-		// Deepgram recommends 100 ms of silence before a segment ends for code-switching.
-		endpointing: "100",
-		encoding: "linear16",
-		sample_rate: String(sampleRate),
-		channels: "1",
-		interim_results: "true",
-		smart_format: "true",
-	})) {
-		url.searchParams.set(name, value);
-	}
-	// Hints bias language detection toward English and Hindi without restricting it.
-	for (const hint of ["en", "hi"]) url.searchParams.append("language_hint", hint);
-	for (const term of keyterms) url.searchParams.append("keyterm", term);
-	return url.href;
+/** The first message of a session. */
+export function setupMessage(keyterms: readonly string[]) {
+	return {
+		setup: {
+			model: `models/${model}`,
+			generationConfig: { responseModalities: ["TEXT"] },
+			inputAudioTranscription: {
+				// Hints only; Gemini still detects and switches languages on its own.
+				languageCodes: ["en-IN", "hi-IN"],
+				customVocabulary: [...keyterms],
+				// Removes filler words and applies spoken edits such as "delete that".
+				mode: "SMART",
+			},
+			// One activity spans the whole dictation, so SMART mode sees all of it.
+			realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+		},
+	};
 }
 
 const pwRecord = () =>
@@ -89,74 +79,102 @@ const pwRecord = () =>
 		stdio: ["ignore", "pipe", "ignore"],
 	});
 
-/** Record the microphone and stream it to Deepgram Nova-3 for live transcription. */
+/** Record the microphone and stream it to Gemini for live transcription. */
 export function startDictation(options: DictationOptions): Dictation {
-	const finals: string[] = [];
-	let interim = "";
+	let text = "";
+	let ready = false;
+	let stopping = false;
 	let ended = false;
 	let cancelled = false;
-	const socket = new WebSocket(listenUrl(options.url ?? "wss://api.deepgram.com/v1/listen", options.keyterms), [
-		"token",
-		options.key,
-	]);
+	const url = new URL(options.url ?? liveUrl);
+	url.searchParams.set("key", options.key);
+	const socket = new WebSocket(url);
 	socket.binaryType = "arraybuffer";
 	const recorder = (options.record ?? pwRecord)();
-	const pending: Buffer[] = [];
+	let buffered = Buffer.alloc(0);
 	const limit = setTimeout(() => dictation.stop(), maxDurationMs);
 	limit.unref();
+	let finalTimer: NodeJS.Timeout | undefined;
 
 	function end(error?: string) {
 		if (ended) return;
 		ended = true;
 		clearTimeout(limit);
+		clearTimeout(finalTimer);
 		recorder.kill();
 		if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close();
 		options.onEnd(error);
 	}
 
-	const text = () => joinSegments([...finals, interim]);
+	const send = (message: unknown) => socket.send(JSON.stringify(message));
+
+	/** Send whole 100 ms chunks once the session is set up; keep the rest. */
+	function flush(all = false) {
+		while (ready && buffered.length && (all || buffered.length >= chunkBytes)) {
+			const chunk = buffered.subarray(0, chunkBytes);
+			buffered = buffered.subarray(chunk.length);
+			send({ realtimeInput: { audio: { data: chunk.toString("base64"), mimeType: `audio/pcm;rate=${sampleRate}` } } });
+		}
+	}
+
+	function finish() {
+		flush(true);
+		send({ realtimeInput: { activityEnd: {} } });
+		finalTimer = setTimeout(() => end("Gemini did not send the final transcript."), finalTimeoutMs);
+	}
 
 	recorder.on("error", (error) => end(`Could not record audio: ${error.message}`));
 	recorder.stdout?.on("data", (chunk: Buffer) => {
-		if (socket.readyState === WebSocket.OPEN) socket.send(chunk);
-		else if (socket.readyState === WebSocket.CONNECTING) pending.push(chunk);
+		if (stopping) return;
+		buffered = Buffer.concat([buffered, chunk]);
+		flush();
 	});
-	socket.addEventListener("open", () => {
-		for (const chunk of pending.splice(0)) socket.send(chunk);
-	});
+	socket.addEventListener("open", () => send(setupMessage(options.keyterms)));
 	socket.addEventListener("message", (event) => {
-		if (cancelled || typeof event.data !== "string") return;
+		if (cancelled) return;
 		let message: {
-			type?: string;
-			is_final?: boolean;
-			channel?: { alternatives?: { transcript?: string }[] };
+			setupComplete?: unknown;
+			serverContent?: { interimInputTranscription?: { text?: string }; inputTranscription?: { text?: string } };
 		};
 		try {
-			message = JSON.parse(event.data);
+			const data = typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data);
+			message = JSON.parse(data);
 		} catch {
 			return;
 		}
-		if (message.type !== "Results") return;
-		const transcript = message.channel?.alternatives?.[0]?.transcript?.trim() ?? "";
-		if (message.is_final) {
-			if (transcript) finals.push(transcript);
-			interim = "";
-		} else interim = transcript;
-		options.onText(text());
+		if (message.setupComplete) {
+			ready = true;
+			send({ realtimeInput: { activityStart: {} } });
+			if (stopping) finish();
+			else flush();
+			return;
+		}
+		const content = message.serverContent;
+		// In SMART mode both carry the whole transcript; the final one includes the cleanup.
+		const final = content?.inputTranscription;
+		const interim = content?.interimInputTranscription;
+		if (final) {
+			text = final.text?.trim() ?? "";
+			options.onText(text);
+			if (stopping) end();
+		} else if (interim && !stopping) {
+			text = interim.text?.trim() ?? "";
+			options.onText(text);
+		}
 	});
-	socket.addEventListener("error", () => end("Deepgram connection failed. Check the key and network."));
+	socket.addEventListener("error", () => end("Gemini connection failed. Check the key and network."));
 	socket.addEventListener("close", (event) => {
 		if (event.code === 1000 || cancelled) end();
-		else end(`Deepgram closed the connection (${event.code}${event.reason ? `: ${event.reason}` : ""}).`);
+		else end(`Gemini closed the connection (${event.code}${event.reason ? `: ${event.reason}` : ""}).`);
 	});
 
 	const dictation: Dictation = {
 		stop() {
-			if (ended) return;
+			if (ended || stopping) return;
+			stopping = true;
 			recorder.kill();
-			// Deepgram sends the remaining final results, then closes normally.
-			if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "CloseStream" }));
-			else end();
+			if (ready) finish();
+			else if (socket.readyState !== WebSocket.CONNECTING) end();
 		},
 		cancel() {
 			cancelled = true;

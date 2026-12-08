@@ -28,7 +28,9 @@ Workbench and an installed profile loads it through Pi's normal discovery.
   `agent_start` marks the page as working, which closes it. `session_shutdown` closes
   the server.
   `/annotate` opens the window manually; `/annotate auto on|off` toggles opening for
-  the current process.
+  the current process. `/annotate new` (C30) publishes a `compose` state with a
+  random ID in place of a turn ID, so a session without a turn can still be answered
+  from the page; the page shows no blocks and starts dictating the reply at once.
 - Delivery: **Send** calls `pi.sendUserMessage()` when Pi is idle; otherwise, and for
   **To editor**, the reply is appended to the editor draft. A reply must name the
   current turn, so a second send for the same turn is refused.
@@ -47,23 +49,30 @@ Workbench and an installed profile loads it through Pi's normal discovery.
   focuses the window. `Mod+O`, bound in the same file, runs `focus.sh`, which focuses
   the urgent annotate window, else the newest one; niri switches to its workspace.
   `/annotate` still focuses the window directly.
-- Dictation (C22): `dictate.ts` records 16 kHz mono audio with `pw-record` in the Pi
-  process and streams it to Deepgram Nova-3 live transcription over a WebSocket,
-  authenticated with Deepgram's `token` subprotocol. It requests `language=multi` for
-  code-switching such as Hinglish; Deepgram's docs list Hindi among Nova-3's
-  multilingual languages and support `keyterm` in that mode. Following Deepgram's
-  code-switching guide (C24), it also sends `endpointing=100` instead of the 10 ms
-  default and `language_hint` for `en` and `hi`. `joinSegments()`
-  lowercases a segment's first word unless the previous segment ended with `.`, `?`,
-  or `!`, undoing the capital Deepgram adds after each pause; words in capitals keep
-  their case. The page posts `start` (with up to
+- Dictation (C22, C29): `dictate.ts` records 16 kHz mono audio with `pw-record` in
+  the Pi process and streams it in 100 ms chunks to the Gemini Live API WebSocket
+  (`BidiGenerateContent`, key in the `key` query parameter) with the
+  `gemini-3.5-transcribe-live` model. The setup asks for text responses,
+  `languageCodes` hints `en-IN` and `hi-IN` (Gemini still detects and switches
+  languages), the key terms as `customVocabulary`, and `mode: "SMART"`, which removes
+  filler words and applies spoken edits such as "delete that". Automatic voice
+  activity detection is off: one `activityStart`/`activityEnd` pair spans the whole
+  dictation, so SMART mode sees all of it. In SMART mode both
+  `interimInputTranscription` and `inputTranscription` carry the whole transcript, so
+  each one replaces the text; stopping sends `activityEnd` and ends on the final
+  transcript, or with an error after 10 seconds. Alternatives tested live on
+  2026-12-08 with a synthetic clip: `gemini-4-live` produced the same cleaned final
+  text but no interim text, so the page would stay blank while speaking.
+  `gemini-3.5-transcribe-live` rejects audio responses. Deepgram Nova-3, used
+  before, has about twice the word error rate on Artificial Analysis' streaming
+  benchmark. The page posts `start` (with up to
   50 key terms taken from code spans in the block or turn), `stop`, or `cancel` to
   `/dictate`; the transcript returns as `dictation` server-sent events. Recording in
   Pi avoids Chrome asking for microphone permission per random port and keeps the key
   out of the page. Dictation is cancelled when the last page disconnects, on shutdown,
-  and after five minutes. The key is `DEEPGRAM_API_KEY` from the environment, else
-  from `<agent dir>/.env` parsed with `util.parseEnv`, so it never enters
-  `process.env`. No LLM cleanup, by the user's choice.
+  and after five minutes (Gemini sessions last at most 10). The key is
+  `GEMINI_API_KEY` from the environment, else from `<agent dir>/.env` parsed with
+  `util.parseEnv`, so it never enters `process.env`.
 - Lifetime: the page calls `window.close()` after a successful reply and when the
   agent starts, so each settled turn launches a new window. A browser that refuses
   the close keeps the page open, showing that the agent is working.
@@ -114,6 +123,8 @@ token, host, origin, and input checks, the event stream, and an end-to-end run t
 `index.ts` with a fake Pi API. That run covers an aborted turn opening nothing, Send
 delivering the composed message, a repeated send being refused, and a busy Pi
 receiving the reply in its editor. It also loads the extension with zero errors.
+A second run covers `/annotate new` in an empty session: the page receives the
+`compose` state, and Send delivers the reply once.
 A headless Chrome smoke test rendered a turn, escaped raw HTML, added a comment from
 a selection, and delivered it. For C19, a headless Chrome run through the real server
 checked the initial block selection, `j`/`k`/`l`, Enter returning focus, block button
