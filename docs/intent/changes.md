@@ -288,6 +288,14 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   through an included KDL file, plus installing the systemd user service. See
   [decision 010](../decisions/010-session-hub.md).
 
+## Version 20: Hub tray icon
+
+- **C32, waiting count in the tray:** The user asked the hub to "launch some sort of
+  a system applet (like the wifi applet `nm-applet`) that would show an icon that
+  indicates how many sessions are waiting a reply." During the same review they moved
+  the `ytf` key to the hyper combination in the youtube-fuel repository and removed
+  the old annotate `Mod+O` include. See [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

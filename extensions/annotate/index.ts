@@ -291,6 +291,9 @@ export default function annotate(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		context = ctx;
+		// A resumed session's last turn still waits for a reply; the hub shows and queues it.
+		const latest = lastTurn(ctx.sessionManager.getBranch());
+		turn = hasText(latest) ? latest : undefined;
 		await rememberTerminal().catch(() => {});
 		await connect(ctx);
 	});

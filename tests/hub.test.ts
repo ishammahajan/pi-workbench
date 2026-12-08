@@ -155,6 +155,7 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 		PI_HUB_BROWSER: browser,
 		PI_CODING_AGENT_DIR: path.join(root, "agent"),
 		PI_HUB_DEV_ROOT: path.join(root, "dev"),
+		PI_HUB_TRAY: "0",
 		XDG_DATA_HOME: path.join(root, "data"),
 		PATH: `${root}:${process.env.PATH}`,
 	};
@@ -174,8 +175,8 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	});
 	const { handlers, sent, ctx } = fakePi("session-1", root);
 	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	// A resumed session reports its last turn when it connects, without a new turn end.
 	await handlers.get("session_start")!({}, ctx);
-	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 
 	assert.equal(await hubCommand(socketPath, "next"), "");
 	const url = await waitFor(() => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") : undefined));

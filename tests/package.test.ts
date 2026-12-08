@@ -19,6 +19,7 @@ test("the package includes native profile assets, launcher, and skills", () => {
 		"hub/main.ts",
 		"hub/niri.kdl",
 		"hub/pi-hub.service",
+		"hub/tray.py",
 		"packages/pi-clm/index.ts",
 		"packages/pi-clm/LICENSE",
 		"packages/pi-clm/steering/house-brief.md",

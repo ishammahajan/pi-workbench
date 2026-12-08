@@ -137,7 +137,10 @@ uses, and turns YouTube off.
 
 Keys (`Ctrl+Alt+Shift` +): `N` next waiting turn, `P` previous, `K` manager, `A` toggle
 the window, `Backslash` toggle the shown session's terminal. Sessions started from the
-manager run in `tmux -L pi-hub`. See [decision 010](docs/decisions/010-session-hub.md).
+manager run in `tmux -L pi-hub`. A tray icon shows how many turns are waiting; its
+menu opens the next turn or the manager. It needs Python GTK 3 with
+`AyatanaAppIndicator3`; set `PI_HUB_TRAY=0` to turn it off. See
+[decision 010](docs/decisions/010-session-hub.md).
 
 ## Replace the global profile when ready
 

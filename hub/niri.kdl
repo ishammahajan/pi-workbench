@@ -18,7 +18,9 @@ binds {
     Ctrl+Alt+Shift+P hotkey-overlay-title="Pi hub: previous waiting turn" {
         spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "previous";
     }
-    Ctrl+Alt+Shift+K hotkey-overlay-title="Pi hub: sessions" {
+    // With mod-key "Alt", the main config's Mod+Shift+Ctrl+K is this same chord and
+    // niri matches it before a Ctrl+Alt+Shift+K bind; repeating its spelling replaces it.
+    Mod+Shift+Ctrl+K hotkey-overlay-title="Pi hub: sessions" {
         spawn "/home/ishamm/dev/utils/pi-workbench/hub/pi-hub.ts" "manager";
     }
     Ctrl+Alt+Shift+A hotkey-overlay-title="Pi hub: show or hide" {

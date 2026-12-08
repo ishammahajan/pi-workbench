@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -129,6 +129,39 @@ function pageState(): PageState {
 function publish() {
 	page.publish(pageState());
 	notice = undefined;
+	updateTray();
+}
+
+let tray: ChildProcess | undefined;
+let trayCount = -1;
+
+/** Run the tray icon, restarting it if it exits; `PI_HUB_TRAY=0` turns it off. */
+function startTray() {
+	if (process.env.PI_HUB_TRAY === "0") return;
+	const child = spawn(path.join(hubDir, "tray.py"), [], { stdio: ["pipe", "pipe", "inherit"] });
+	tray = child;
+	trayCount = -1;
+	child.on("error", (error) => log("tray failed:", error.message));
+	child.stdin?.on("error", () => {});
+	child.stdout?.setEncoding("utf8").on("data", (data: string) => {
+		for (const name of data.split("\n").filter(Boolean))
+			onCommand(name).catch((error) => log("tray command failed:", error));
+	});
+	child.on("exit", (code) => {
+		if (tray !== child) return;
+		tray = undefined;
+		log("tray exited:", code);
+		if (code !== 0) setTimeout(startTray, 5000).unref();
+	});
+	updateTray();
+}
+
+/** Send the number of waiting turns to the tray icon when it changes. */
+function updateTray() {
+	const count = waiting().length;
+	if (!tray?.stdin || count === trayCount) return;
+	trayCount = count;
+	tray.stdin.write(`${count}\n`);
 }
 
 function viewing(session: Session): boolean {
@@ -466,6 +499,7 @@ function updateSession(session: Session, message: Record<string, unknown>) {
 			session.open = session.turn.id;
 		} else session.status = "idle";
 	}
+	updateTray();
 }
 
 function onDisconnected(session: Session | undefined, socket: net.Socket) {
@@ -477,6 +511,7 @@ function onDisconnected(session: Session | undefined, socket: net.Socket) {
 
 /** Commands from `pi-hub`, sent by the niri key bindings. */
 async function onCommand(name: unknown): Promise<string> {
+	log("command:", name);
 	if (name === "next") await stepQueue(1);
 	else if (name === "previous") await stepQueue(-1);
 	else if (name === "manager") {
@@ -525,8 +560,12 @@ async function main() {
 	});
 	fs.chmodSync(socketPath, 0o600);
 	log(`Pi hub listening on ${socketPath}; page ${new URL(page.url).origin}`);
+	startTray();
 
 	const stop = async () => {
+		const closing = tray;
+		tray = undefined;
+		closing?.kill();
 		server.close();
 		fs.rmSync(socketPath, { force: true });
 		await page.close();

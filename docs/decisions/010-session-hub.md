@@ -69,6 +69,17 @@ scratchpad and `hyprpicker`).
 - Hub sessions run in a separate tmux server (`tmux -L pi-hub`), stopped with the
   service.
 - Without a hub socket, the annotate extension keeps its per-process behavior.
+- The `K` bind is written `Mod+Shift+Ctrl+K`: the user's `mod-key` is Alt, so the main
+  config's `Mod+Shift+Ctrl+K` is the same chord, and niri matched it before a bind
+  spelled `Ctrl+Alt+Shift+K`. The same spelling replaces it.
+
+### Tray icon (C32)
+
+The hub runs `hub/tray.py`, a StatusNotifierItem through `AyatanaAppIndicator3`,
+and writes the waiting count to its input. The icon shows the count, and its menu
+sends `next`, `manager`, or `toggle` back. A Python helper was chosen because Node has
+no tray library in this repository and the DMS shell already hosts
+StatusNotifierItems. The hub restarts the helper if it fails.
 
 ## Build order
 
