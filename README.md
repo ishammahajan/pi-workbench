@@ -22,6 +22,12 @@ and page reading by [`web-search.json`](assets/global/web-search.json)
 `/skill:review-work` for explicit skill activation. [Instruction sources](docs/instruction-sources.md) records the guidance
 considered when authoring the instructions.
 
+## Other platforms
+
+Workbench is developed on Linux, and the annotate extension and session hub need a
+Linux desktop. To use the base on Windows or macOS, see
+[Port Workbench to Windows or macOS](docs/porting.md).
+
 ## Run locally first
 
 Use Pi 1.7.0 on `PATH` and Node.js 22.19 or newer. From this repository:
