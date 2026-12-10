@@ -2,6 +2,7 @@
   "name": "pi-workbench",
   "version": "0.1.0-alpha.1",
   "private": true,
+  "license": "MIT",
   "description": "A small Pi-native working policy with focused design and review skills.",
   "type": "module",
   "keywords": [

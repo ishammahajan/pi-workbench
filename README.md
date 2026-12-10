@@ -246,4 +246,9 @@ checks, with no third-party runtime dependency in the launcher.
 
 See [AGENTS.md](AGENTS.md) for repository conventions and
 [verification](docs/verification.md) for observed checks and limitations. The package
-is private while naming, licensing, and publication remain undecided.
+is not published to npm while its name and publication remain undecided.
+
+## License
+
+[MIT](LICENSE). The bundled [pi-clm](packages/pi-clm/LICENSE) and the vendored
+[marked](extensions/annotate/vendor/marked.LICENSE) keep their own MIT licenses.
