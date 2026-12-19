@@ -115,7 +115,8 @@ the reasoning behind the design, then replace them:
 1. Start `docs/intent/current.md` again with your own outcome and principles. Keep
    `docs/intent/initial.md` and `changes.md` as history or start them fresh.
 2. Edit `assets/global/AGENTS.md` and `assets/global/APPEND_SYSTEM.md` to match how
-   you work. These files are loaded on every request, so keep them short.
+   you work. These files are loaded on every request, so keep them short. Replace the
+   list of installed command-line tools in the policy's tool-use section with your own.
 3. Review the repository's `AGENTS.md` and update its file list after the removals.
 4. Add your own extensions to the profile's `extensions/` directory. The launcher loads
    them on every run (see [decision 005](decisions/005-profile-extensions.md)).

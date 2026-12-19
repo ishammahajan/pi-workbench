@@ -133,6 +133,8 @@ The user asked for basic system-prompt guidance on Pi's four default tools, chos
 by the model's current intent (C14). The policy directs `edit` for changing existing
 code or documentation in the workspace, `read` for examining files, `write` for new
 files or complete rewrites, and `bash` for searching, commands, builds, and tests.
+The same section names the installed command-line tools and directs the model to
+load a tool's help only when a task needs it, which keeps context small (C36).
 The wording remains a draft for review.
 
 ### Personal profile extensions

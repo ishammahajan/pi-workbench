@@ -296,6 +296,16 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   the `ytf` key to the hyper combination in the youtube-fuel repository and removed
   the old annotate `Mod+O` include. See [decision 010](../decisions/010-session-hub.md).
 
+## Version 22: Installed command-line tools
+
+- **C36, name the installed CLI tools:** The user asked for instructions on the
+  command-line tools available in their environment, minimizing the instructions
+  while maximizing coverage, with tools such as `officecli` learned through their
+  `--help` "to conserve context space for sessions where the tool isn't needed."
+  They chose to place the list in the tool-use section of `APPEND_SYSTEM.md` rather
+  than in `AGENTS.md`. `docs/porting.md` now tells adopters to replace the list.
+  Pending user review.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

@@ -40,6 +40,20 @@ redirection. Commands whose documented purpose changes files, such as formatters
 code generators, and package managers, may run through `bash`. A provider may expose
 these tools under different names.
 
+Beyond standard Unix and language toolchains, these command-line tools are installed.
+Before first use in a session, check `tldr <tool>` or `<tool> --help` and read only
+the part you need.
+
+- Search and data: `rg`, `fd`, `ast-grep` (structural code search), `jq`, `sqlite3`.
+- Python: use `uv` or `uvx`; system `pip` is externally managed.
+- GitHub: `gh`, already authenticated.
+- Documents: `officecli` for .docx, .xlsx, and .pptx (`officecli help` gives the
+  schema reference); `pandoc`; `pdftotext`, `pdfinfo`, and `qpdf` for PDFs.
+- Media: `magick`, `ffmpeg`, `ffprobe`.
+
+If a needed tool is missing, say so and suggest an alternative. Ask before installing
+anything globally.
+
 ## Incremental scope and stopping rule
 
 Build in small verifiable increments that each produce runnable and reviewable
