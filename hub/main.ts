@@ -5,7 +5,13 @@ import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Dictation, keyName, readKey, startDictation } from "../extensions/annotate/dictate.ts";
+import {
+	backupKeyName,
+	type Dictation,
+	keyName,
+	readKey,
+	startDictation,
+} from "../extensions/annotate/dictate.ts";
 import { hubSocketPath, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
 import {
 	type AnnotateServer,
@@ -509,8 +515,10 @@ function onDictate(request: DictateRequest): ReplyResult {
 	cancelDictation();
 	const current: Dictation = startDictation({
 		key,
+		backupKey: readKey(agentDir, backupKeyName),
 		keyterms: request.keyterms,
 		onText: (text) => page.emit("dictation", { text }),
+		onNotice: (notice) => page.emit("dictation", { notice }),
 		onEnd: (error) => {
 			if (dictation !== current) return;
 			dictation = undefined;

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type net from "node:net";
-import { type Dictation, keyName, readKey, startDictation } from "./dictate.ts";
+import { backupKeyName, type Dictation, keyName, readKey, startDictation } from "./dictate.ts";
 import { connectHub, readMessages, writeMessage } from "./hub-link.ts";
 import {
 	type AnnotateServer,
@@ -128,8 +128,10 @@ export default function annotate(pi: ExtensionAPI) {
 		const emit = (data: unknown) => server?.then((page) => page.emit("dictation", data));
 		const current: Dictation = startDictation({
 			key,
+			backupKey: readKey(getAgentDir(), backupKeyName),
 			keyterms: request.keyterms,
 			onText: (text) => emit({ text }),
+			onNotice: (notice) => emit({ notice }),
 			onEnd: (error) => {
 				if (dictation !== current) return;
 				dictation = undefined;

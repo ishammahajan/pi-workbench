@@ -605,8 +605,9 @@ const post = (route, body) =>
 
 /**
  * The field receiving live transcription, its text before dictation started, and
- * whether a stop is waiting for Gemini's final transcript.
- * @type {{ field: HTMLTextAreaElement, before: string, stopping: boolean } | null}
+ * whether a stop is waiting for the final transcript. `backup` is set once Gemini
+ * failed and the OpenRouter backup continues the transcription.
+ * @type {{ field: HTMLTextAreaElement, before: string, stopping: boolean, backup: boolean } | null}
  */
 let dictating = null;
 
@@ -623,7 +624,7 @@ function keyterms(scope) {
 /** @param {HTMLTextAreaElement} field @param {string[]} terms */
 async function dictate(field, terms) {
 	if (dictating) return;
-	dictating = { field, before: field.value, stopping: false };
+	dictating = { field, before: field.value, stopping: false, backup: false };
 	field.readOnly = true;
 	field.classList.add("listening");
 	field.focus();
@@ -639,16 +640,20 @@ async function dictate(field, terms) {
 /** @param {string} [error] */
 function endDictation(error) {
 	if (!dictating) return;
+	const backup = dictating.backup;
 	dictating.field.readOnly = false;
 	dictating.field.classList.remove("listening");
 	dictating = null;
-	showResult(error ?? "", Boolean(error));
+	if (error) showResult(error, true);
+	else showResult(backup ? "Transcribed with the OpenRouter backup because Gemini failed." : "");
 }
 
 function stopDictation() {
 	if (!dictating || dictating.stopping) return;
 	dictating.stopping = true;
-	showResult("Finishing transcription…");
+	showResult(
+		dictating.backup ? "Finishing transcription with the OpenRouter backup…" : "Finishing transcription…",
+	);
 	post("dictate", { action: "stop" }).catch(() => endDictation("Could not reach Pi."));
 }
 
@@ -663,6 +668,10 @@ function cancelDictation() {
 function onDictation(event) {
 	if (!dictating) return;
 	const data = JSON.parse(event.data);
+	if (typeof data.notice === "string") {
+		dictating.backup = true;
+		showResult(`${data.notice} L or H stops, Esc cancels.`);
+	}
 	if (typeof data.text === "string") {
 		const before = dictating.before.trimEnd();
 		dictating.field.value = before && data.text ? `${before} ${data.text}` : before || data.text;

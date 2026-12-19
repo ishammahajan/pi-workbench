@@ -73,6 +73,27 @@ Workbench and an installed profile loads it through Pi's normal discovery.
   and after five minutes (Gemini sessions last at most 10). The key is
   `GEMINI_API_KEY` from the environment, else from `<agent dir>/.env` parsed with
   `util.parseEnv`, so it never enters `process.env`.
+- Dictation backup (C38): when `OPENROUTER_API_KEY` is set (read the same way) and
+  Gemini fails before the stop (connection error or abnormal close), `dictate.ts`
+  closes the Gemini socket, sends the page a `notice` event that names the failure
+  and the backup, and keeps recording. It keeps Gemini's text so far and streams the
+  rest of the dictation to `elevenlabs/scribe-v3-live` through OpenRouter's realtime
+  WebSocket (`wss://openrouter.ai/api/alpha/realtime`, alpha), with the key in a
+  server-side `Authorization` header, `audio_format=pcm_16000`, and
+  `commit_strategy=vad`. Scribe's partial and committed segments are appended live
+  after Gemini's text; the stop commits the last segment and waits up to 10 seconds
+  for it. The page's final status says the backup was used. Audio Gemini received
+  but had not transcribed at the switch is lost. If Gemini fails at the stop (no
+  final transcript within 10 seconds), dictation ends with the error and keeps
+  Gemini's last interim text, without the backup. No language code is set, so Scribe
+  detects the language, and no key terms are sent because OpenRouter refuses them
+  for Scribe. The backup has no SMART-mode cleanup. The user chose Scribe after
+  testing realtime models on a local test page, and chose continuing from the
+  switch point (option A) over resending the whole recording, which risked
+  OpenRouter ending sessions that send faster than real time. Earlier models,
+  `openai/gpt-transcribe` (picked without asking) and then the non-streaming
+  `google/gemini-3.5-transcribe`, were superseded. Without the key, failures end
+  with the Gemini error as before.
 - Lifetime: the page calls `window.close()` after a successful reply and when the
   agent starts, so each settled turn launches a new window. A browser that refuses
   the close keeps the page open, showing that the agent is working.

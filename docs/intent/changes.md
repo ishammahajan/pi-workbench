@@ -336,6 +336,22 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   fields are selected at first. See [decision 010](../decisions/010-session-hub.md)
   and [decision 006](../decisions/006-annotate-extension.md).
 
+## Version 24: Dictation backup
+
+- **C38, OpenRouter backup for dictation:** The user asked to "add a backup to the
+  speech detection in the annotate extension to use OpenRouter's API, with a notice
+  that the backup is being used when it is used - for cases where the Gemini API
+  fails." The user then chose `google/gemini-3.5-transcribe` as the only backup
+  model, rejecting `openai/gpt-transcribe`, which had been picked without asking, and
+  said not to make such decisions without them. Asked whether the backup could be
+  live, the user tested OpenRouter's realtime models on a local test page and chose
+  `elevenlabs/scribe-v3-live` because it "fared better during testing." The user
+  then chose to keep Gemini's text and let Scribe continue live from the switch
+  point, accepting that a few seconds of untranscribed speech can be lost, and
+  approved committing a segment at each pause, a final commit on stop, no language
+  code, and no key terms; see
+  [decision 006](../decisions/006-annotate-extension.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

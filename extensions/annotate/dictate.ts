@@ -17,16 +17,38 @@ export const maxKeytermLength = 60;
 const maxDurationMs = 5 * 60_000;
 /** How long to wait for the final transcript after stopping. */
 const finalTimeoutMs = 10_000;
+/** Key for the backup transcription used when Gemini fails, read like the Gemini key. */
+export const backupKeyName = "OPENROUTER_API_KEY";
+/** Live transcription model for the backup, chosen by the user after testing; it takes no key terms. */
+export const backupModel = "elevenlabs/scribe-v3-live";
+const backupUrl = "wss://openrouter.ai/api/alpha/realtime";
+/** Scribe error message types, which arrive before the connection closes. */
+const scribeErrors = new Set([
+	"error",
+	"auth_error",
+	"quota_exceeded",
+	"transcriber_error",
+	"input_error",
+	"invalid_request",
+	"commit_throttled",
+	"unaccepted_terms",
+	"rate_limited",
+	"queue_overflow",
+	"resource_exhausted",
+	"session_time_limit_exceeded",
+	"chunk_size_exceeded",
+	"insufficient_audio_activity",
+]);
 
 /**
- * Read the Gemini key from the environment, then from `<agentDir>/.env`.
- * The file is parsed, not loaded, so the key stays out of `process.env` and the
- * agent's child processes.
+ * Read a key, by default the Gemini key, from the environment, then from
+ * `<agentDir>/.env`. The file is parsed, not loaded, so the key stays out of
+ * `process.env` and the agent's child processes.
  */
-export function readKey(agentDir: string): string | undefined {
-	if (process.env[keyName]) return process.env[keyName];
+export function readKey(agentDir: string, name = keyName): string | undefined {
+	if (process.env[name]) return process.env[name];
 	try {
-		return parseEnv(fs.readFileSync(path.join(agentDir, ".env"), "utf8"))[keyName] || undefined;
+		return parseEnv(fs.readFileSync(path.join(agentDir, ".env"), "utf8"))[name] || undefined;
 	} catch {
 		return undefined;
 	}
@@ -41,15 +63,30 @@ export interface Dictation {
 
 export interface DictationOptions {
 	key: string;
+	/** OpenRouter key; when set, a Gemini failure switches to the OpenRouter backup. */
+	backupKey?: string;
 	keyterms: readonly string[];
 	/** The whole transcript so far; each call replaces the previous text. */
 	onText(text: string): void;
+	/** A message for the user, such as the switch to the backup. */
+	onNotice?(message: string): void;
 	/** Called once, with an error message when dictation failed. */
 	onEnd(error?: string): void;
 	/** Raw 16-bit mono PCM source; defaults to `pw-record`. Replaceable for tests. */
 	record?: () => ChildProcess;
 	/** Gemini Live endpoint without the key; replaceable for tests. */
 	url?: string;
+	/** OpenRouter realtime endpoint without query parameters; replaceable for tests. */
+	backupUrl?: string;
+}
+
+/** The OpenRouter Scribe session URL: 16 kHz PCM, a segment committed at each pause. */
+export function backupSessionUrl(base = backupUrl): URL {
+	const url = new URL(base);
+	url.searchParams.set("model", backupModel);
+	url.searchParams.set("audio_format", `pcm_${sampleRate}`);
+	url.searchParams.set("commit_strategy", "vad");
+	return url;
 }
 
 const liveUrl =
@@ -79,13 +116,24 @@ const pwRecord = () =>
 		stdio: ["ignore", "pipe", "ignore"],
 	});
 
-/** Record the microphone and stream it to Gemini for live transcription. */
+/**
+ * Record the microphone and stream it to Gemini for live transcription. When
+ * Gemini fails before the stop and a backup key is set, Gemini's text so far is
+ * kept and the rest of the dictation streams to ElevenLabs Scribe through
+ * OpenRouter. Audio Gemini already received but had not transcribed is lost.
+ */
 export function startDictation(options: DictationOptions): Dictation {
 	let text = "";
 	let ready = false;
 	let stopping = false;
 	let ended = false;
 	let cancelled = false;
+	/** The Scribe session once Gemini failed; Gemini events are then ignored. */
+	let backup: WebSocket | undefined;
+	/** Gemini's text when it failed, then Scribe's settled segments and current partial. */
+	let geminiText = "";
+	const segments: string[] = [];
+	let partial = "";
 	const url = new URL(options.url ?? liveUrl);
 	url.searchParams.set("key", options.key);
 	const socket = new WebSocket(url);
@@ -102,8 +150,92 @@ export function startDictation(options: DictationOptions): Dictation {
 		clearTimeout(limit);
 		clearTimeout(finalTimer);
 		recorder.kill();
-		if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close();
+		for (const open of [socket, backup])
+			if (open?.readyState === WebSocket.CONNECTING || open?.readyState === WebSocket.OPEN) open.close();
 		options.onEnd(error);
+	}
+
+	/**
+	 * Gemini failed. Before the stop, switch to the backup when there is one;
+	 * otherwise end with the error, keeping Gemini's last text on the page.
+	 */
+	function fail(error: string) {
+		if (ended || backup) return;
+		if (!options.backupKey || stopping) return end(error);
+		geminiText = text;
+		if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close();
+		options.onNotice?.(`${error} Switched to the OpenRouter backup (ElevenLabs Scribe).`);
+		startBackup();
+	}
+
+	function backupText() {
+		return [geminiText, ...segments, partial].filter(Boolean).join(" ");
+	}
+
+	function startBackup() {
+		// Node's WebSocket accepts headers; the browser-style global type omits them.
+		const init = { headers: { Authorization: `Bearer ${options.backupKey}` } } as unknown as string[];
+		const session = new WebSocket(backupSessionUrl(options.backupUrl), init);
+		backup = session;
+		session.addEventListener("open", () => {
+			// Audio Gemini never received, such as all of it when the connection failed.
+			const unsent = buffered.length > 0;
+			sendBackupAudio(buffered);
+			buffered = Buffer.alloc(0);
+			if (stopping) finishBackup(unsent);
+		});
+		session.addEventListener("message", (event) => {
+			if (cancelled) return;
+			let message: { message_type?: string; text?: string; error?: string; message?: string };
+			try {
+				message = JSON.parse(typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data));
+			} catch {
+				return;
+			}
+			const type = message.message_type ?? "";
+			if (type === "partial_transcript") {
+				if (stopping) return;
+				partial = message.text?.trim() ?? "";
+				options.onText(backupText());
+			} else if (type === "committed_transcript") {
+				const segment = message.text?.trim();
+				if (segment) segments.push(segment);
+				partial = "";
+				options.onText(backupText());
+				if (stopping) end();
+			} else if (scribeErrors.has(type)) {
+				const detail = message.error ?? message.message;
+				end(`The OpenRouter backup failed (${type}${detail ? `: ${detail}` : ""}).`);
+			}
+		});
+		session.addEventListener("error", () => end("The OpenRouter backup connection failed. Check the key and network."));
+		session.addEventListener("close", (event) => {
+			if (cancelled || (stopping && !partial)) end();
+			else end(`The OpenRouter backup closed the connection (${event.code}${event.reason ? `: ${event.reason}` : ""}).`);
+		});
+	}
+
+	/** Send audio to Scribe in 100 ms chunks. */
+	function sendBackupAudio(audio: Buffer, commit = false) {
+		for (let start = 0; start < audio.length || (commit && start === 0); start += chunkBytes) {
+			const chunk = audio.subarray(start, start + chunkBytes);
+			const last = start + chunkBytes >= audio.length;
+			backup?.send(
+				JSON.stringify({
+					message_type: "input_audio_chunk",
+					audio_base_64: chunk.toString("base64"),
+					commit: commit && last,
+					sample_rate: sampleRate,
+				}),
+			);
+		}
+	}
+
+	/** Commit Scribe's last segment and wait for it; with nothing pending, end now. */
+	function finishBackup(unsent = false) {
+		if (!partial && !unsent) return end();
+		sendBackupAudio(Buffer.alloc(0), true);
+		finalTimer = setTimeout(() => end("The OpenRouter backup did not send the final transcript."), finalTimeoutMs);
 	}
 
 	const send = (message: unknown) => socket.send(JSON.stringify(message));
@@ -120,18 +252,19 @@ export function startDictation(options: DictationOptions): Dictation {
 	function finish() {
 		flush(true);
 		send({ realtimeInput: { activityEnd: {} } });
-		finalTimer = setTimeout(() => end("Gemini did not send the final transcript."), finalTimeoutMs);
+		finalTimer = setTimeout(() => fail("Gemini did not send the final transcript."), finalTimeoutMs);
 	}
 
 	recorder.on("error", (error) => end(`Could not record audio: ${error.message}`));
 	recorder.stdout?.on("data", (chunk: Buffer) => {
 		if (stopping) return;
+		if (backup?.readyState === WebSocket.OPEN) return sendBackupAudio(chunk);
 		buffered = Buffer.concat([buffered, chunk]);
-		flush();
+		if (!backup) flush();
 	});
 	socket.addEventListener("open", () => send(setupMessage(options.keyterms)));
 	socket.addEventListener("message", (event) => {
-		if (cancelled) return;
+		if (cancelled || backup) return;
 		let message: {
 			setupComplete?: unknown;
 			serverContent?: { interimInputTranscription?: { text?: string }; inputTranscription?: { text?: string } };
@@ -162,10 +295,11 @@ export function startDictation(options: DictationOptions): Dictation {
 			options.onText(text);
 		}
 	});
-	socket.addEventListener("error", () => end("Gemini connection failed. Check the key and network."));
+	socket.addEventListener("error", () => fail("Gemini connection failed. Check the key and network."));
 	socket.addEventListener("close", (event) => {
+		if (backup) return;
 		if (event.code === 1000 || cancelled) end();
-		else end(`Gemini closed the connection (${event.code}${event.reason ? `: ${event.reason}` : ""}).`);
+		else fail(`Gemini closed the connection (${event.code}${event.reason ? `: ${event.reason}` : ""}).`);
 	});
 
 	const dictation: Dictation = {
@@ -173,7 +307,9 @@ export function startDictation(options: DictationOptions): Dictation {
 			if (ended || stopping) return;
 			stopping = true;
 			recorder.kill();
-			if (ready) finish();
+			if (backup) {
+				if (backup.readyState === WebSocket.OPEN) finishBackup();
+			} else if (ready) finish();
 			else if (socket.readyState !== WebSocket.CONNECTING) end();
 		},
 		cancel() {

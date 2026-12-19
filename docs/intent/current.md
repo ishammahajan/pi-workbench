@@ -152,7 +152,7 @@ tiled and unfocused next to the session's terminal when a turn ends, with a
 notification and a focus hotkey (C24), and closes after a response. Blocks of text can be commented
 on directly and selected with the keyboard (C19). Comments and the reply can be
 dictated with live Gemini transcription that cleans up filler words and spoken edits
-(C29). `/annotate new` opens the window without a turn to dictate a first message
+(C29), falling back with a notice to OpenRouter transcription when Gemini fails (C38). `/annotate new` opens the window without a turn to dictate a first message
 (C30). A session hub (C31), accepted by the user with a tray icon of waiting turns (C32), replaces the per-turn window
 with one shared window opened by hotkey and adds a project and session manager, which
 can stop (C34) and delete sessions; a block's microphone button starts a dictated comment (C33); the
