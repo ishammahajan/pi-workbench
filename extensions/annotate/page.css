@@ -18,7 +18,7 @@ main {
 
 article {
 	overflow-y: auto;
-	padding: 1.5rem 2rem 4rem;
+	padding: 1.5rem 4rem 4rem 2rem;
 }
 
 article.stale { opacity: 0.55; }
@@ -27,7 +27,7 @@ article:focus { outline: none; }
 .unit { position: relative; }
 .unit.current { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 
-.unit-comment {
+.unit-comment, .unit-dictate {
 	position: absolute;
 	top: 0;
 	right: -2rem;
@@ -36,8 +36,11 @@ article:focus { outline: none; }
 	line-height: 1.5rem;
 	opacity: 0;
 }
+.unit-dictate { right: -3.8rem; }
 .unit-comment::before { content: "+"; }
-.unit:hover > .unit-comment, .unit.current > .unit-comment, .unit-comment:focus-visible { opacity: 1; }
+.unit-dictate::before { content: "🎙"; }
+.unit:hover > :is(.unit-comment, .unit-dictate), .unit.current > :is(.unit-comment, .unit-dictate),
+:is(.unit-comment, .unit-dictate):focus-visible { opacity: 1; }
 
 kbd {
 	font: 12px ui-monospace, monospace;
@@ -90,7 +93,28 @@ details {
 details[open] { color: inherit; }
 summary { cursor: pointer; font-size: 0.9rem; }
 details.error summary { color: #dc2626; }
-details h3 { margin: 0.5rem 0 0.2rem; font-size: 0.8rem; text-transform: uppercase; color: var(--muted); }
+details h3 { margin: 0; font-size: 0.8rem; text-transform: uppercase; color: var(--muted); }
+details.running summary { color: var(--accent); }
+
+/* A tool's field names toggle which fields show, for every call of that tool. */
+.field-names { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin: 0.4rem 0 0.2rem; }
+.field-names h3 { width: 4rem; }
+.field-names .placeholder { font-size: 0.85rem; }
+.field-name { padding: 0 0.5rem; font: 12px/1.6 ui-monospace, monospace; border-radius: 999px; }
+.field-name[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
+.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 0.8rem; margin: 0.3rem 0 0.5rem; }
+.fields dt { font: 600 13px/1.45 ui-monospace, monospace; padding-top: 0.3rem; }
+.fields dd {
+	margin: 0;
+	padding: 0.3rem 0.6rem;
+	max-height: 24rem;
+	overflow: auto;
+	border-radius: 6px;
+	background: color-mix(in srgb, currentColor 7%, transparent);
+	font: 13px/1.45 ui-monospace, monospace;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 
 #annotations {
 	display: flex;
@@ -189,6 +213,11 @@ body.manager .actions, body.manager aside h2 { display: none; }
 .entry.current { outline: 2px solid var(--accent); border-radius: 2px; }
 .new-session { font-weight: 600; }
 .session { padding-left: 1.5rem; }
+.session-row { display: flex; align-items: center; }
+.delete-session, .stop-session { padding: 0 0.5rem; font-size: 0.85em; opacity: 0; }
+.delete-session { color: #dc2626; }
+.session-row:hover > :is(.delete-session, .stop-session), .session-row:has(> .current) > :is(.delete-session, .stop-session),
+:is(.delete-session, .stop-session):focus-visible { opacity: 1; }
 .session .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session .when, .status-dot { color: var(--muted); font-size: 0.85em; }
 .status-dot { width: 4.5rem; }

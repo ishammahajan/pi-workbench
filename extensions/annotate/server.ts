@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import path from "node:path";
 import { maxKeytermLength, maxKeyterms } from "./dictate.ts";
 import type { Annotation, Turn } from "./turn.ts";
@@ -16,7 +17,7 @@ export interface ManagerProject {
 		firstMessage: string;
 		modified: number;
 		/** `waiting` has a turn waiting for a reply. */
-		status: "stopped" | "idle" | "working" | "waiting";
+		status: "stopped" | "stopping" | "idle" | "working" | "waiting";
 	}[];
 }
 
@@ -26,7 +27,8 @@ export interface ManagerProject {
  */
 export type PageState = { title: string; hub?: boolean; notice?: string } & (
 	| { state: "idle" }
-	| { state: "working" }
+	/** `turn` is the turn so far, shown live; only the session hub sends it. */
+	| { state: "working"; turn?: Turn }
 	| { state: "turn"; turn: Turn }
 	/** A new message with no turn to annotate, dictated from the start. `id` plays the turn ID's role. */
 	| { state: "compose"; id: string }
@@ -43,6 +45,49 @@ export interface ReplyRequest {
 export interface ReplyResult {
 	status: number;
 	message: string;
+}
+
+/** The fields shown for each tool, by tool name, as chosen in the page. */
+export type ToolFields = Record<string, { input: string[]; output: string[] }>;
+
+/** Where the page's tool field choices are kept, shared by every annotate window and the hub. */
+export function toolFieldsFile(): string {
+	return path.join(
+		process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"),
+		"pi-annotate",
+		"tool-fields.json",
+	);
+}
+
+const maxName = 200;
+const maxFields = 200;
+
+function readToolFields(file: string | undefined, fallback: ToolFields): ToolFields {
+	if (!file) return fallback;
+	try {
+		const value = JSON.parse(fs.readFileSync(file, "utf8"));
+		return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeToolFields(file: string, fields: ToolFields) {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const temporary = `${file}.${process.pid}.tmp`;
+	fs.writeFileSync(temporary, `${JSON.stringify(fields, null, 2)}\n`);
+	fs.renameSync(temporary, file);
+}
+
+/** A change to one tool's shown input or output fields. */
+function parseFields(value: unknown): { tool: string; side: "input" | "output"; fields: string[] } | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const { tool, side, fields } = value as Record<string, unknown>;
+	if (typeof tool !== "string" || !tool || tool.length > maxName || tool === "__proto__") return undefined;
+	if (side !== "input" && side !== "output") return undefined;
+	if (!Array.isArray(fields) || fields.length > maxFields) return undefined;
+	if (!fields.every((field) => typeof field === "string" && field.length <= maxName)) return undefined;
+	return { tool, side, fields: [...new Set(fields)] };
 }
 
 export type DictateRequest =
@@ -121,7 +166,10 @@ export async function startServer(options: {
 	onDisconnect?(): void;
 	/** Text before the random token in the URL path. It becomes part of Chrome's app ID. */
 	tokenPrefix?: string;
+	/** File keeping the shown tool fields; without it, choices last while the server runs. */
+	fieldsFile?: string;
 }): Promise<AnnotateServer> {
+	let memoryFields: ToolFields = {};
 	const token = `${options.tokenPrefix ?? ""}${randomBytes(16).toString("hex")}`;
 	const content = new Map(
 		Object.entries(files).map(([route, [file, type]]) => [
@@ -159,6 +207,8 @@ export async function startServer(options: {
 			});
 			return;
 		}
+		if (request.method === "GET" && route === "fields")
+			return send(response, 200, JSON.stringify(readToolFields(options.fieldsFile, memoryFields)), "application/json");
 		if (request.method === "GET" && content.has(route)) {
 			const file = content.get(route)!;
 			return send(response, 200, file.body, file.type);
@@ -174,6 +224,22 @@ export async function startServer(options: {
 				return options.onDictate?.(parsed) ?? { status: 501, message: "Dictation is unavailable." };
 			},
 			action: (value) => options.onAction?.(value) ?? { status: 404, message: "Not found" },
+			fields: (value) => {
+				const parsed = parseFields(value);
+				if (!parsed) return undefined;
+				const all = readToolFields(options.fieldsFile, memoryFields);
+				const previous = all[parsed.tool];
+				all[parsed.tool] = {
+					input: previous?.input ?? [],
+					output: previous?.output ?? [],
+					[parsed.side]: parsed.fields,
+				};
+				if (options.fieldsFile) writeToolFields(options.fieldsFile, all);
+				else memoryFields = all;
+				const message = `event: fields\ndata: ${JSON.stringify(all)}\n\n`;
+				for (const stream of streams) stream.write(message);
+				return { status: 200, message: "" };
+			},
 		};
 		const handler = request.method === "POST" ? handlers[route] : undefined;
 		if (handler) {

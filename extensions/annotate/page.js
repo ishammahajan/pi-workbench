@@ -39,6 +39,21 @@ let turnId = null;
 let waiting = true;
 /** The session hub's shared window stays open between turns. */
 let hub = false;
+/** The view shows a turn still in progress, which takes no comments. */
+let live = false;
+/**
+ * The rendered turn: the user message it answers and each block's JSON with its
+ * node, so a live update replaces only the blocks that changed.
+ * @type {{ start: string, blocks: { json: string, node: HTMLElement }[] } | null}
+ */
+let shown = null;
+/**
+ * Fields shown for each tool, by tool name, shared by every window through the server.
+ * @type {Record<string, { input: string[], output: string[] }>}
+ */
+let toolFields = {};
+/** @type {WeakMap<HTMLElement, any>} */
+const toolBlocks = new WeakMap();
 
 /** @param {string} text @param {boolean} [error] */
 function showResult(text, error = false) {
@@ -110,13 +125,27 @@ function reveal(unit) {
 /** @param {number} index */
 function commentOnUnit(index) {
 	const unit = units[index];
-	if (!unit) return;
+	if (!unit || live) return;
 	select(index);
 	const existing = annotations.find((annotation) => annotation.unit === unit);
 	if (existing) return existing.comment.focus();
 	const range = document.createRange();
 	range.selectNodeContents(unit);
 	addAnnotation(range, unit);
+}
+
+/**
+ * Comment on a text unit by voice, or stop when its comment is already listening.
+ * @param {number} index
+ */
+function dictateOnUnit(index) {
+	const unit = units[index];
+	if (!unit || !isText(unit) || live) return;
+	const listening = annotations.find((candidate) => candidate.unit === unit && dictating?.field === candidate.comment);
+	if (listening) return stopDictation();
+	commentOnUnit(index);
+	const annotation = annotations.find((candidate) => candidate.unit === unit);
+	if (annotation) dictate(annotation.comment, keyterms(unit));
 }
 
 /** @param {Node} node */
@@ -137,8 +166,12 @@ function wrapUnit(nodes) {
 	button.setAttribute("aria-label", "Comment on this block");
 	button.title = "Comment on this block (l)";
 	button.addEventListener("click", () => commentOnUnit(units.indexOf(unit)));
-	unit.append(button);
-	units.push(unit);
+	const mic = make("button", "unit-dictate");
+	mic.setAttribute("type", "button");
+	mic.setAttribute("aria-label", "Dictate a comment on this block");
+	mic.title = "Dictate a comment on this block (L); click again to stop";
+	mic.addEventListener("click", () => dictateOnUnit(units.indexOf(unit)));
+	unit.append(button, mic);
 }
 
 /**
@@ -175,20 +208,134 @@ function renderBlock(block) {
 		markUnits(section);
 		return section;
 	}
-	const details = make("details", `block unit ${block.kind}${block.isError ? " error" : ""}`);
-	units.push(details);
+	const details = /** @type {HTMLDetailsElement} */ (
+		make("details", `block unit ${block.kind}${block.isError ? " error" : ""}${block.running ? " running" : ""}`)
+	);
+	// Thinking and tools start open; a tool shows only the fields chosen for it.
+	details.open = true;
 	if (block.kind === "thinking") {
 		details.append(make("summary", "", "Thinking"), make("pre", "", block.text));
 	} else {
-		details.append(
-			make("summary", "", `Tool: ${block.name}${block.isError ? " (error)" : ""}`),
-			make("h3", "", "Input"),
-			make("pre", "", block.input),
-			make("h3", "", "Output"),
-			make("pre", "", block.output || "(no output)"),
-		);
+		toolBlocks.set(details, block);
+		fillTool(details, block);
 	}
 	return details;
+}
+
+/**
+ * Show a tool call: for its input and its output, the names of all fields as
+ * toggles, then the chosen fields as key-value pairs.
+ * @param {HTMLElement} details @param {any} block
+ */
+function fillTool(details, block) {
+	const chosen = toolFields[block.name] ?? { input: [], output: [] };
+	const state = block.running ? " (running…)" : block.isError ? " (error)" : "";
+	const parts = [make("summary", "", `Tool: ${block.name}${state}`)];
+	for (const side of /** @type {const} */ (["input", "output"])) {
+		const fields = asFields(block[side], side);
+		const names = Object.keys(fields);
+		const selected = chosen[side] ?? [];
+		const header = make("div", "field-names");
+		header.append(make("h3", "", side === "input" ? "Input" : "Output"));
+		if (!names.length) header.append(make("span", "placeholder", block.running && side === "output" ? "waiting…" : "none"));
+		for (const name of names) {
+			const toggle = make("button", "field-name", name);
+			toggle.setAttribute("type", "button");
+			toggle.setAttribute("aria-pressed", String(selected.includes(name)));
+			toggle.title = `Show or hide ${side} field "${name}" for every ${block.name} call`;
+			toggle.addEventListener("click", () => toggleField(block.name, side, name));
+			header.append(toggle);
+		}
+		parts.push(header);
+		const pairs = make("dl", "fields");
+		for (const name of names.filter((candidate) => selected.includes(candidate)))
+			pairs.append(make("dt", "", name), make("dd", "", fields[name]));
+		if (pairs.childElementCount) parts.push(pairs);
+	}
+	details.replaceChildren(...parts);
+}
+
+/**
+ * A tool's input or output as fields. An extension older than the page sends each as
+ * one string: input as the arguments' JSON, output as the result text.
+ * @param {unknown} value @param {"input" | "output"} side
+ * @returns {Record<string, string>}
+ */
+function asFields(value, side) {
+	if (value && typeof value === "object" && !Array.isArray(value)) return /** @type {Record<string, string>} */ (value);
+	if (typeof value !== "string" || !value) return {};
+	if (side === "output") return { content: value };
+	try {
+		const parsed = JSON.parse(value);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+			return Object.fromEntries(
+				Object.entries(parsed).map(([key, item]) => [key, typeof item === "string" ? item : JSON.stringify(item, null, 2)]),
+			);
+	} catch {
+		// Clipped or not JSON.
+	}
+	return { arguments: value };
+}
+
+/**
+ * Show or hide a field for every call of a tool, and remember the choice.
+ * @param {string} tool @param {"input" | "output"} side @param {string} name
+ */
+async function toggleField(tool, side, name) {
+	const chosen = toolFields[tool] ?? { input: [], output: [] };
+	const selected = chosen[side] ?? [];
+	const fields = selected.includes(name) ? selected.filter((field) => field !== name) : [...selected, name];
+	applyToolFields({ ...toolFields, [tool]: { ...chosen, [side]: fields } });
+	try {
+		const response = await post("fields", { tool, side, fields });
+		if (!response.ok) showResult(await response.text(), true);
+	} catch (error) {
+		showResult(`Could not save the field choice: ${error instanceof Error ? error.message : error}`, true);
+	}
+}
+
+/**
+ * Use new field choices and redraw every tool block.
+ * @param {Record<string, { input: string[], output: string[] }>} fields
+ */
+function applyToolFields(fields) {
+	toolFields = fields;
+	for (const details of turnView.querySelectorAll("details.tool")) {
+		const block = toolBlocks.get(/** @type {HTMLElement} */ (details));
+		if (block) fillTool(/** @type {HTMLElement} */ (details), block);
+	}
+}
+
+/**
+ * Render a turn. A turn answering the same user message as the one shown, such as
+ * the next live update or the finished turn, replaces only the changed blocks and
+ * keeps scrolling, opened blocks, and the selection.
+ * @param {any} turn
+ * @returns {boolean} whether the view started afresh
+ */
+function renderTurn(turn) {
+	const fresh = !shown || shown.start !== turn.start;
+	if (fresh) shown = { start: turn.start, blocks: [] };
+	const previous = /** @type {NonNullable<typeof shown>} */ (shown).blocks;
+	const following = turnView.scrollHeight - turnView.scrollTop - turnView.clientHeight < 40;
+	const selected = units[current];
+	const blocks = turn.blocks.map((/** @type {any} */ block, /** @type {number} */ index) => {
+		const json = JSON.stringify(block);
+		const old = previous[index];
+		if (old?.json === json) return old;
+		const node = renderBlock(block);
+		if (old && old.node instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement) node.open = old.node.open;
+		return { json, node };
+	});
+	if (fresh || blocks.some((block, index) => block !== previous[index]) || blocks.length !== previous.length)
+		turnView.replaceChildren(...blocks.map((block) => block.node));
+	/** @type {NonNullable<typeof shown>} */ (shown).blocks = blocks;
+	units = /** @type {HTMLElement[]} */ ([...turnView.querySelectorAll(".unit")]);
+	current = selected ? units.indexOf(selected) : -1;
+	// A live turn follows its newest block unless scrolled away from the bottom.
+	if (live && (fresh || following)) turnView.scrollTop = turnView.scrollHeight;
+	else if (fresh) turnView.scrollTop = 0;
+	return fresh;
 }
 
 /**
@@ -222,14 +369,51 @@ function renderManager(projects) {
 			const entry = make("button", `entry session ${session.status}`);
 			entry.append(make("span", "status-dot", session.status), make("span", "label", label), make("span", "when", when));
 			entry.addEventListener("click", () => managerAction({ action: "open", id: session.id }));
+			entry.dataset.session = session.id;
+			entry.dataset.label = label;
+			const remove = make("button", "delete-session", "Delete");
+			remove.setAttribute("type", "button");
+			remove.title = "Delete this session (d)";
+			remove.addEventListener("click", () => deleteSession(entry));
+			const row = make("div", "session-row");
+			if (running(session.status)) {
+				entry.dataset.running = "";
+				const stop = make("button", "stop-session", "Stop");
+				stop.setAttribute("type", "button");
+				stop.title = "Stop this session so it leaves the queue (s)";
+				stop.addEventListener("click", () => stopSession(entry));
+				row.append(entry, stop, remove);
+			} else row.append(entry, remove);
 			units.push(entry);
-			section.append(entry);
+			section.append(row);
 		}
 		return section;
 	});
 	turnView.replaceChildren(header, ...sections);
 	select(0);
 	turnView.focus({ preventScroll: true });
+}
+
+/** @param {string} status */
+const running = (status) => status !== "stopped" && status !== "stopping";
+
+/**
+ * Stop a running session; its file stays, so it can be opened again.
+ * @param {HTMLElement} entry
+ */
+function stopSession(entry) {
+	const id = entry.dataset.session;
+	if (id && entry.dataset.running !== undefined) managerAction({ action: "stop", id });
+}
+
+/**
+ * Delete a session after confirmation. The hub stops it first when it runs it.
+ * @param {HTMLElement} entry
+ */
+function deleteSession(entry) {
+	const id = entry.dataset.session;
+	if (!id || !confirm(`Delete the session "${entry.dataset.label}"? Its file moves to the trash when the trash command exists.`)) return;
+	managerAction({ action: "delete", id });
 }
 
 /** @param {object} body */
@@ -249,31 +433,38 @@ function render(state) {
 	hub = Boolean(state.hub);
 	document.body.classList.toggle("manager", state.state === "manager");
 	if (state.notice) showResult(state.notice);
+	if (state.state !== "turn" && state.state !== "working") shown = null;
 	if (state.state === "manager") {
 		waiting = true;
+		live = false;
 		turnId = null;
 		clearDraft();
 		turnView.classList.remove("stale");
 		renderManager(state.projects);
-		status.textContent = "Sessions. j/k move, Enter opens, Ctrl+Alt+Shift+N shows the next waiting turn.";
+		status.textContent = "Sessions. j/k move, Enter opens, s stops, d deletes, Ctrl+Alt+Shift+N shows the next waiting turn.";
 	} else if (state.state === "turn") {
 		waiting = false;
+		live = false;
 		turnView.classList.remove("stale");
 		if (state.turn.id !== turnId) {
 			turnId = state.turn.id;
 			clearDraft();
 			showResult("");
-			units = [];
-			current = -1;
-			turnView.replaceChildren(...state.turn.blocks.map(renderBlock));
-			turnView.scrollTop = 0;
+			const fresh = renderTurn(state.turn);
 			// Start on the first text block, as before thinking and tools were selectable.
-			select(nextText(1));
+			// A turn followed live starts on its last text block, near where it was watched.
+			if (fresh) select(nextText(1));
+			else if (current < 0) {
+				current = units.length;
+				select(nextText(-1));
+			}
 			turnView.focus({ preventScroll: true });
 		}
 		status.textContent = "Agent finished. Comment on the reply or answer below.";
 	} else if (state.state === "compose") {
 		waiting = false;
+		live = false;
+		shown = null;
 		turnView.classList.remove("stale");
 		if (state.id !== turnId) {
 			turnId = state.id;
@@ -292,7 +483,16 @@ function render(state) {
 		if (!hub) close();
 		waiting = true;
 		turnId = null;
-		turnView.classList.add("stale");
+		if (state.turn) {
+			// The hub shows the turn as it happens.
+			if (!live) clearDraft();
+			live = true;
+			turnView.classList.remove("stale");
+			if (renderTurn(state.turn)) turnView.focus({ preventScroll: true });
+		} else {
+			live = false;
+			turnView.classList.add("stale");
+		}
 		status.textContent = "Agent working…";
 	} else {
 		waiting = true;
@@ -310,7 +510,7 @@ function selectedRange() {
 	const block = (node) =>
 		(node instanceof Element ? node : node.parentElement)?.closest("[data-annotatable]");
 	const start = block(range.startContainer);
-	if (!start || start !== block(range.endContainer) || !turnView.contains(start)) return null;
+	if (live || !start || start !== block(range.endContainer) || !turnView.contains(start)) return null;
 	return range.toString().trim() ? range : null;
 }
 
@@ -514,6 +714,8 @@ document.addEventListener("keydown", (event) => {
 		if (event.key === "j") select(current + 1);
 		else if (event.key === "k") select(current - 1);
 		else if (event.key === "Enter" || event.key === "l") units[current]?.click();
+		else if (event.key === "d" && units[current]) deleteSession(units[current]);
+		else if (event.key === "s" && units[current]) stopSession(units[current]);
 		else return;
 		event.preventDefault();
 		return;
@@ -529,13 +731,7 @@ document.addEventListener("keydown", (event) => {
 			details.open = !details.open;
 			reveal(details);
 		} else commentOnUnit(current);
-	} else if (event.key === "L") {
-		const unit = units[current];
-		if (!unit || !isText(unit)) return;
-		commentOnUnit(current);
-		const annotation = annotations.find((candidate) => candidate.unit === unit);
-		if (annotation) dictate(annotation.comment, keyterms(unit));
-	}
+	} else if (event.key === "L") dictateOnUnit(current);
 	else if (event.key === "h") reply.focus();
 	else if (event.key === "H") dictate(reply, keyterms(turnView));
 	else return;
@@ -552,6 +748,11 @@ turnView.addEventListener("click", (event) => {
 const events = new EventSource("events");
 events.addEventListener("message", (event) => render(JSON.parse(event.data)));
 events.addEventListener("dictation", onDictation);
+events.addEventListener("fields", (event) => applyToolFields(JSON.parse(event.data)));
+fetch("fields")
+	.then((response) => (response.ok ? response.json() : {}))
+	.then(applyToolFields)
+	.catch(() => {});
 events.addEventListener("error", () => {
 	status.textContent = "Disconnected from Pi. Retrying…";
 });

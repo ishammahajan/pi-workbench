@@ -71,7 +71,7 @@ test("projects come from sessions, the dev folder, and added folders", (t) => {
 	);
 });
 
-function fakePi(sessionId: string, cwd: string) {
+function fakePi(sessionId: string, cwd: string, turnId = "a1") {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: string[] = [];
@@ -84,20 +84,22 @@ function fakePi(sessionId: string, cwd: string) {
 		sendUserMessage: (text: string) => sent.push(text),
 	};
 	annotate(pi as unknown as ExtensionAPI);
+	const shutdowns: number[] = [];
 	const ctx = {
 		hasUI: true,
+		shutdown: () => shutdowns.push(Date.now()),
 		cwd,
 		isIdle: () => true,
 		sessionManager: {
 			getBranch: () => [
 				{ type: "message", id: "u1", message: { role: "user", content: "question" } },
-				{ type: "message", id: "a1", message: { role: "assistant", content: [{ type: "text", text: "Answer." }] } },
+				{ type: "message", id: turnId, message: { role: "assistant", content: [{ type: "text", text: "Answer." }] } },
 			] as unknown as SessionEntry[],
 			getSessionId: () => sessionId,
 		},
 		ui: { notify: () => {}, getEditorText: () => "", setEditorText: () => {} },
 	};
-	return { handlers, commands, sent, ctx };
+	return { handlers, commands, sent, ctx, shutdowns };
 }
 
 function hubCommand(socketPath: string, name: string) {
@@ -163,6 +165,9 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	delete env.GEMINI_API_KEY;
 	// ytf is optional; a stub keeps the real one out of the test.
 	fs.writeFileSync(path.join(root, "ytf"), "#!/bin/sh\n", { mode: 0o755 });
+	// A stub keeps the test's session files out of the user's trash.
+	fs.writeFileSync(path.join(root, "trash"), '#!/bin/sh\n[ "$1" = -- ] && shift\nrm -f -- "$@"\n', { mode: 0o755 });
+	writeSession(path.join(root, "agent", "sessions"), root, "stored-1", []);
 	const hub: ChildProcess = spawn(process.execPath, [hubMain], { env, stdio: "ignore" });
 	t.after(() => hub.kill());
 	await waitFor(() => (fs.existsSync(socketPath) ? true : undefined));
@@ -173,31 +178,81 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 		if (previous === undefined) delete process.env.PI_HUB_SOCKET;
 		else process.env.PI_HUB_SOCKET = previous;
 	});
-	const { handlers, sent, ctx } = fakePi("session-1", root);
+	const { handlers, sent, ctx, shutdowns } = fakePi("session-1", root);
 	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
 	// A resumed session reports its last turn when it connects, without a new turn end.
 	await handlers.get("session_start")!({}, ctx);
+	const second = fakePi("session-2", root, "b1");
+	t.after(() => second.handlers.get("session_shutdown")?.({}, second.ctx));
+	await second.handlers.get("session_start")!({}, second.ctx);
 
+	// With the hub closed, the next key only opens it, like the toggle key.
 	assert.equal(await hubCommand(socketPath, "next"), "");
 	const url = await waitFor(() => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") : undefined));
 	const stream = latestState(url);
 	t.after(() => stream.close());
-	const shown = await waitFor(() => stream.states.at(-1));
-	assert.equal(shown.state, "turn");
+	assert.equal((await waitFor(() => stream.states.at(-1))).state, "manager");
+
+	assert.equal(await hubCommand(socketPath, "next"), "");
+	const shown = await waitFor(() => stream.states.find((state) => state.state === "turn"));
 	assert.equal(shown.hub, true);
 	assert.equal((shown.turn as { id: string }).id, "a1");
 
 	const reply = await post(url, "reply", { turnId: "a1", action: "send", reply: "Thanks.", annotations: [] });
 	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);
 	assert.deepEqual(sent, ["Thanks."]);
+	const following = await waitFor(() => {
+		const latest = stream.states.at(-1);
+		return latest?.state === "turn" && (latest.turn as { id: string }).id === "b1" ? latest : undefined;
+	});
+	assert.ok(following, "sending shows the next waiting turn");
+	// While the agent works, the hub window shows the turn as it happens.
+	await second.handlers.get("agent_start")!({}, second.ctx);
+	const streaming = { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } }] };
+	second.handlers.get("message_update")!({ message: streaming }, second.ctx);
+	second.handlers.get("tool_execution_start")!({ toolCallId: "c1" }, second.ctx);
+	const progress = await waitFor(() => {
+		const latest = stream.states.at(-1);
+		return latest?.state === "working" && latest.turn ? (latest.turn as { blocks: unknown[] }) : undefined;
+	});
+	// The fake branch has no new user message, so the live turn also holds the stored answer.
+	assert.deepEqual(progress.blocks.at(-1), {
+		kind: "tool",
+		name: "bash",
+		input: { command: "ls" },
+		output: {},
+		isError: false,
+		running: true,
+	});
+	await second.handlers.get("session_shutdown")!({}, second.ctx);
 	assert.equal((await post(url, "reply", { turnId: "a1", action: "send", reply: "Again.", annotations: [] })).status, 409);
 
+	const seen = stream.states.length;
 	assert.equal(await hubCommand(socketPath, "manager"), "");
-	const manager = await waitFor(() => stream.states.find((state) => state.state === "manager"));
+	const manager = await waitFor(() => stream.states.slice(seen).find((state) => state.state === "manager"));
 	const projects = manager.projects as { path: string; sessions: { id: string; status: string }[] }[];
 	assert.deepEqual(
 		projects.find((project) => project.path === root)?.sessions.map(({ id, status }) => [id, status]),
-		[["session-1", "idle"]],
+		[["session-1", "idle"], ["stored-1", "stopped"]],
 	);
+
+	const deleted = await post(url, "action", { action: "delete", id: "stored-1" });
+	assert.equal(deleted.status, 200, deleted.body);
+	assert.deepEqual(scanSessions(path.join(root, "agent", "sessions")), [], "the stored session file is gone");
+	assert.equal((await post(url, "action", { action: "delete", id: "stored-1" })).status, 404);
+	assert.equal(
+		(await post(url, "action", { action: "delete", id: "session-1" })).status,
+		409,
+		"a session running outside the hub is not deleted",
+	);
+
+	// A waiting turn leaves the queue when its session is stopped.
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	assert.equal((await post(url, "action", { action: "stop", id: "stored-1" })).status, 404);
+	assert.equal((await post(url, "action", { action: "stop", id: "session-1" })).status, 200);
+	await waitFor(() => (shutdowns.length ? true : undefined));
+	assert.equal(await hubCommand(socketPath, "next"), "");
+	const empty = await waitFor(() => stream.states.find((state) => state.notice === "No turns are waiting for a reply."));
+	assert.ok(empty, "the stopped session is not in the queue");
 	assert.equal(await hubCommand(socketPath, "terminal"), "", "the terminal key without a session shows a notice");
 });

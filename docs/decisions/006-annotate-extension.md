@@ -88,9 +88,23 @@ Workbench and an installed profile loads it through Pi's normal discovery.
   `j` or `k` moves on. `h` moves to the general reply (C20), and Enter in a comment or
   the reply returns focus to the blocks. `L` dictates a comment on a text block and
   `H` the general reply; `L` or `H` again stops, Esc cancels and restores the earlier
-  text, and the field is read-only while listening. Moving keeps the selected block 40% of the
+  text, and the field is read-only while listening. Each text block also has a
+  microphone button beside its comment button that does what `L` does (C33). Thinking
+  and tool blocks start open (C37). Moving keeps the selected block 40% of the
   view height from the edges, like Vim's `scrolloff`; a taller block keeps its top at
   that margin.
+- Tool fields (C37): `turn.ts` turns a tool call's arguments into input fields and its
+  result into output fields: `content` holds the result text, followed by each key of
+  the result's `details`, such as `diff` for `edit`. Strings show as they are, other
+  values as formatted JSON, each clipped to 20,000 characters. A tool block lists
+  the names of its input and output fields as toggle buttons and shows the selected
+  fields as key-value pairs. The selection is kept per tool name, so it applies to
+  every call of that tool, including running ones. The page reads it from `GET fields`
+  and saves each change with `POST fields`; the server writes it to
+  `~/.local/share/pi-annotate/tool-fields.json` (under `XDG_DATA_HOME`), shared by
+  the hub and every standalone window, and pushes it to connected pages as a
+  `fields` event. No fields are selected at first, so a tool block shows only its
+  field names until the user chooses some.
 
 ## Security
 
@@ -99,7 +113,8 @@ requires a random 128-bit path token, checks `Host` against DNS rebinding and `O
 on posts, and serves a fixed file list. Agent text is untrusted: raw HTML renders as
 text, and a strict CSP blocks inline and foreign scripts. The same checks guard
 `/dictate`, which can start the microphone, and its key terms are limited in number
-and length.
+and length. `POST fields` has the same origin check, and tool and field names are
+limited in number and length.
 
 ## Alternatives
 

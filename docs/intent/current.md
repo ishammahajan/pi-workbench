@@ -154,7 +154,10 @@ on directly and selected with the keyboard (C19). Comments and the reply can be
 dictated with live Gemini transcription that cleans up filler words and spoken edits
 (C29). `/annotate new` opens the window without a turn to dictate a first message
 (C30). A session hub (C31), accepted by the user with a tray icon of waiting turns (C32), replaces the per-turn window
-with one shared window opened by hotkey and adds a project and session manager; see
+with one shared window opened by hotkey and adds a project and session manager, which
+can stop (C34) and delete sessions; a block's microphone button starts a dictated comment (C33); the
+hub window shows a working session's turn live, with thinking expanded and each tool's
+input and output fields chosen per tool (C37); see
 [decision 010](../decisions/010-session-hub.md). It ships in this
 repository and is copied into the profile's `extensions/` directory. Live acceptance
 remains open. See [decision 006](../decisions/006-annotate-extension.md).

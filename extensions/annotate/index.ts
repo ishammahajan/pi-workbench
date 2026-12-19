@@ -15,8 +15,9 @@ import {
 	type ReplyRequest,
 	type ReplyResult,
 	startServer,
+	toolFieldsFile,
 } from "./server.ts";
-import { formatReply, hasText, lastTurn, type Turn } from "./turn.ts";
+import { collectTurn, formatReply, hasText, lastTurn, type ToolProgress, type Turn } from "./turn.ts";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const chromeProfile = path.join(
@@ -26,6 +27,8 @@ const chromeProfile = path.join(
 );
 /** A page that has not connected this long after launch counts as not opening. */
 const launchGraceMs = 10_000;
+/** Shortest interval between live turn updates sent to the hub while the agent works. */
+const progressIntervalMs = 200;
 
 interface NiriWindow {
 	id: number;
@@ -74,6 +77,11 @@ export default function annotate(pi: ExtensionAPI) {
 	/** Connection to the session hub, when it runs. The hub then owns the window. */
 	let hub: net.Socket | undefined;
 	let connecting: Promise<net.Socket | undefined> | undefined;
+	/** The assistant message being streamed, and progress of tools without a result message yet. */
+	let streaming: unknown;
+	const tools = new Map<string, ToolProgress>();
+	let progressTimer: NodeJS.Timeout | undefined;
+	let lastProgress = "";
 	// Distinguishes this session's window from others for compositor focus.
 	const tag = randomBytes(2).toString("hex");
 
@@ -83,7 +91,13 @@ export default function annotate(pi: ExtensionAPI) {
 	}
 
 	function ensureServer(): Promise<AnnotateServer> {
-		server ??= startServer({ root, onReply, onDictate, onDisconnect: cancelDictation }).catch((error) => {
+		server ??= startServer({
+			root,
+			onReply,
+			onDictate,
+			onDisconnect: cancelDictation,
+			fieldsFile: toolFieldsFile(),
+		}).catch((error) => {
 			server = undefined;
 			throw error;
 		});
@@ -165,11 +179,15 @@ export default function annotate(pi: ExtensionAPI) {
 			.then((socket) => {
 				if (!socket) return undefined;
 				hub = socket;
+				// A new hub has seen no progress yet.
+				lastProgress = "";
 				socket.on("error", () => {});
 				socket.on("close", () => {
 					if (hub === socket) hub = undefined;
 				});
 				readMessages(socket, (message) => {
+					// The hub's Stop action; Pi quits once it is idle.
+					if (message.type === "stop") return (context ?? ctx).shutdown();
 					if (message.type !== "deliver" || typeof message.text !== "string") return;
 					const action = message.action === "editor" ? "editor" : "send";
 					const result = deliver(message.text, action);
@@ -289,6 +307,54 @@ export default function annotate(pi: ExtensionAPI) {
 		if (raise) await focus(state.title).catch(() => {});
 	}
 
+	/** Send the turn so far to the hub, at most once per interval, so its window shows the agent working. */
+	function scheduleProgress() {
+		if (progressTimer || !hub) return;
+		progressTimer = setTimeout(() => {
+			progressTimer = undefined;
+			if (!hub || !context) return;
+			const live = collectTurn(context.sessionManager.getBranch(), { streaming, tools });
+			const message = live && JSON.stringify(live);
+			if (!message || message === lastProgress) return;
+			lastProgress = message;
+			writeMessage(hub, { type: "progress", turn: live });
+		}, progressIntervalMs);
+	}
+
+	function resetProgress() {
+		clearTimeout(progressTimer);
+		progressTimer = undefined;
+		lastProgress = "";
+		streaming = undefined;
+		tools.clear();
+	}
+
+	pi.on("message_start", (event) => {
+		if (event.message.role === "assistant") streaming = event.message;
+		scheduleProgress();
+	});
+	// Pi stores the finished message after `message_end`; `collectTurn` skips it once the branch holds it.
+	pi.on("message_update", (event) => {
+		streaming = event.message;
+		scheduleProgress();
+	});
+	pi.on("message_end", (event) => {
+		if (event.message.role === "assistant") streaming = event.message;
+		scheduleProgress();
+	});
+	pi.on("tool_execution_start", (event) => {
+		tools.set(event.toolCallId, {});
+		scheduleProgress();
+	});
+	pi.on("tool_execution_update", (event) => {
+		tools.set(event.toolCallId, { partial: event.partialResult });
+		scheduleProgress();
+	});
+	pi.on("tool_execution_end", (event) => {
+		tools.set(event.toolCallId, { result: event.result, isError: event.isError });
+		scheduleProgress();
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
 		context = ctx;
 		// A resumed session's last turn still waits for a reply; the hub shows and queues it.
@@ -300,6 +366,8 @@ export default function annotate(pi: ExtensionAPI) {
 
 	pi.on("agent_start", async (_event, ctx) => {
 		turn = undefined;
+		context = ctx;
+		resetProgress();
 		notification?.kill();
 		// A prompt submitted in the terminal leaves it focused; a reply from the page does not.
 		await rememberTerminal().catch(() => {});
@@ -312,6 +380,7 @@ export default function annotate(pi: ExtensionAPI) {
 
 	pi.on("agent_settled", async (event, ctx) => {
 		context = ctx;
+		resetProgress();
 		if (!ctx.hasUI) return;
 		const latest = lastTurn(ctx.sessionManager.getBranch());
 		const linked = await connect(ctx);
@@ -336,6 +405,7 @@ export default function annotate(pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async () => {
 		cancelDictation();
+		resetProgress();
 		notification?.kill();
 		hub?.end();
 		hub = undefined;
@@ -363,7 +433,7 @@ export default function annotate(pi: ExtensionAPI) {
 			}
 			if (words.length === 1 && words[0] === "new") {
 				// An empty turn: replies must name its ID, and it has nothing to annotate.
-				turn = { id: `new-${randomBytes(4).toString("hex")}`, blocks: [] };
+				turn = { id: `new-${randomBytes(4).toString("hex")}`, start: "", blocks: [] };
 				const linked = await connect(ctx);
 				if (linked) {
 					writeMessage(linked, { type: "show", ...describe(ctx), compose: turn.id });

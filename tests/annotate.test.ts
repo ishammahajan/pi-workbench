@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import annotate from "../extensions/annotate/index.ts";
 import { startServer } from "../extensions/annotate/server.ts";
-import { formatReply, hasText, lastTurn } from "../extensions/annotate/turn.ts";
+import { collectTurn, formatReply, hasText, lastTurn } from "../extensions/annotate/turn.ts";
 
 const extensionRoot = fileURLToPath(new URL("../extensions/annotate/", import.meta.url));
 // These tests cover the extension without a session hub, even when one runs on this machine.
@@ -48,10 +48,11 @@ const branch = [
 test("the last turn holds the agent's messages after the last user message", () => {
 	assert.deepEqual(lastTurn(branch), {
 		id: "a3",
+		start: "u2",
 		blocks: [
 			{ kind: "thinking", text: "plan" },
 			{ kind: "text", text: "Let me check." },
-			{ kind: "tool", name: "bash", input: '{\n  "command": "ls"\n}', output: "file.txt", isError: false },
+			{ kind: "tool", name: "bash", input: { command: "ls" }, output: { content: "file.txt" }, isError: false },
 			{ kind: "text", text: "Found **file.txt**." },
 		],
 	});
@@ -61,6 +62,32 @@ test("the last turn holds the agent's messages after the last user message", () 
 		message("a", { role: "assistant", content: [{ type: "toolCall", id: "c", name: "read", arguments: {} }] }),
 	]);
 	assert.equal(hasText(toolsOnly), false);
+});
+
+test("a turn in progress includes the streaming message and running tools", () => {
+	const entries = branch.slice(0, 3);
+	const streaming = {
+		role: "assistant",
+		content: [
+			{ type: "text", text: "Reading." },
+			{ type: "toolCall", id: "c2", name: "read", arguments: { path: "a.md", limit: 5 } },
+			{ type: "toolCall", id: "c3", name: "edit", arguments: { path: "b.md" } },
+		],
+	};
+	const tools = new Map([
+		["c2", { partial: { content: [{ type: "text" as const, text: "so far" }] } }],
+		["c3", { result: { content: [{ type: "text" as const, text: "Edited." }], details: { diff: "+x", line: 3 } }, isError: false }],
+	]);
+	const live = collectTurn(entries as SessionEntry[], { streaming, tools });
+	assert.equal(live?.start, "u2");
+	assert.deepEqual(live?.blocks, [
+		{ kind: "text", text: "Reading." },
+		{ kind: "tool", name: "read", input: { path: "a.md", limit: "5" }, output: { content: "so far" }, isError: false, running: true },
+		{ kind: "tool", name: "edit", input: { path: "b.md" }, output: { content: "Edited.", diff: "+x", line: "3" }, isError: false },
+	]);
+	// Once stored, the same message object is not shown twice.
+	const stored = [...entries, message("a9", streaming)];
+	assert.equal(collectTurn(stored, { streaming })?.blocks.length, 3);
 });
 
 test("the reply quotes each excerpt before its comment, then a rule and the reply", () => {
@@ -136,6 +163,29 @@ test("the server requires its token, host and origin", async (t) => {
 	assert.equal((await dictate({ action: "stop" }, "http://evil.example")).status, 403);
 	assert.equal((await dictate({ action: "start", keyterms: ["x".repeat(61)] })).status, 400);
 	assert.equal((await dictate({ action: "start", keyterms: [] })).status, 501, "no dictation handler");
+});
+
+test("the server keeps each tool's shown fields in its file", async (t) => {
+	const directory = fs.mkdtempSync(path.join(tmpdir(), "pi-annotate-fields-"));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const fieldsFile = path.join(directory, "nested", "tool-fields.json");
+	const server = await startServer({ root: extensionRoot, onReply: () => ({ status: 200, message: "" }), fieldsFile });
+	t.after(() => server.close());
+	const url = new URL(server.url);
+	const save = (value: unknown, origin = url.origin) =>
+		request(
+			new URL("fields", server.url).href,
+			{ method: "POST", headers: { "Content-Type": "application/json", Origin: origin } },
+			JSON.stringify(value),
+		);
+	assert.deepEqual(JSON.parse((await request(new URL("fields", server.url).href)).body), {});
+	assert.equal((await save({ tool: "bash", side: "input", fields: ["command"] }, "http://evil.example")).status, 403);
+	assert.equal((await save({ tool: "bash", side: "middle", fields: [] })).status, 400);
+	assert.equal((await save({ tool: "bash", side: "input", fields: ["command", "command"] })).status, 200);
+	assert.equal((await save({ tool: "bash", side: "output", fields: ["content"] })).status, 200);
+	const expected = { bash: { input: ["command"], output: ["content"] } };
+	assert.deepEqual(JSON.parse(fs.readFileSync(fieldsFile, "utf8")), expected);
+	assert.deepEqual(JSON.parse((await request(new URL("fields", server.url).href)).body), expected);
 });
 
 test("the server streams the current and published states", async (t) => {

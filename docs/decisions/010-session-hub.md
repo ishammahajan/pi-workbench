@@ -32,7 +32,8 @@ window behavior of [decision 006](006-annotate-extension.md) (C24).
 - **Next and previous waiting turn:** the queue is ordered by how long each turn has
   waited. "Next" shows the longest-waiting turn; "previous" steps back through the
   queue. Sending a reply moves on to the next turn, or hides the window when the queue
-  is empty.
+  is empty. With the hub window and the session terminal both hidden, these keys only
+  open the hub, as the toggle key does (C35).
 - **YouTube:** showing the hub window runs `ytf off`. Replying does not bring `ytf`
   back; the user reopens it manually. The existing `ytf-off.ts` extension stays as it
   is.
@@ -45,6 +46,28 @@ window behavior of [decision 006](006-annotate-extension.md) (C24).
   returns to the hub window. A session started outside the hub uses its own terminal
   window, which the extension already tracks.
 - **Lifetime:** sessions started by the hub may end when the hub stops.
+- **Deleting (C33):** each session in the manager has a **Delete** button, shown on
+  hover or selection, and `d` deletes the selected session after a confirmation. The
+  hub stops a session it runs, then moves the file to the trash with the `trash`
+  command, as Pi's `/resume` does, or removes it. A session running in another
+  terminal is refused, because its Pi would write the file again.
+- **Stopping (C34):** each running session in the manager also has a **Stop** button,
+  and `s` stops the selected one without a confirmation. The session leaves the
+  `Hyper+N` and `Hyper+P` queue at once and its file stays, so it can be opened
+  again. The hub ends a session it runs by killing its tmux session. A session in
+  another terminal is asked to quit through the extension's `ctx.shutdown()`, which
+  Pi defers until its current run ends.
+- **Live turn (C37):** while a session works, the hub window shows its turn as it
+  happens instead of a dimmed page. The extension follows `message_start`,
+  `message_update`, `message_end`, and the three `tool_execution_*` events, rebuilds
+  the turn from the stored branch plus the streaming message and running tools, and
+  sends it as a `progress` message at most every 200 ms, skipping unchanged turns.
+  The hub keeps it as the session's live turn and publishes it in the `working`
+  state. The page replaces only changed blocks, keeps opened or closed blocks, and
+  follows the newest block while scrolled to the bottom. Comments and replies stay
+  disabled until the turn ends; the finished turn then replaces the live view in
+  place, with the last text block selected. The standalone window, without the hub,
+  still closes while the agent works.
 
 ### Key bindings
 

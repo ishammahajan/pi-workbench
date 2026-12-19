@@ -15,6 +15,7 @@ import {
 	type ReplyRequest,
 	type ReplyResult,
 	startServer,
+	toolFieldsFile,
 } from "../extensions/annotate/server.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import * as niri from "./niri.ts";
@@ -43,6 +44,8 @@ interface Session {
 	socket?: net.Socket;
 	status: "starting" | "idle" | "working" | "waiting";
 	turn?: Turn;
+	/** The turn so far while the agent works, shown live. */
+	live?: Turn;
 	/** When the turn started waiting for a reply. */
 	waitingSince?: number;
 	/** ID a reply must name: the waiting turn's ID or a new message's ID. */
@@ -55,6 +58,8 @@ interface Session {
 	tmux: boolean;
 	/** A message for Pi written before it connected. */
 	pending?: { text: string; action: "send" | "editor" };
+	/** Asked to quit; it leaves the queue and is forgotten when it disconnects. */
+	stopping?: boolean;
 }
 
 type View = { kind: "manager" } | { kind: "session"; id: string };
@@ -79,7 +84,7 @@ const tmux = (...args: string[]) => run("tmux", ["-L", tmuxSocket, "-f", tmuxCon
 
 function waiting(): Session[] {
 	return [...sessions.values()]
-		.filter((session) => session.status === "waiting")
+		.filter((session) => session.status === "waiting" && !session.stopping)
 		.sort((a, b) => (a.waitingSince ?? 0) - (b.waitingSince ?? 0));
 }
 
@@ -100,7 +105,15 @@ function projects(): ManagerProject[] {
 		name: project.name,
 		sessions: project.sessions.map((stored) => {
 			const live = sessions.get(stored.id);
-			const status = !live ? "stopped" : live.status === "waiting" ? "waiting" : live.status === "idle" ? "idle" : "working";
+			const status = !live
+				? "stopped"
+				: live.stopping
+					? "stopping"
+					: live.status === "waiting"
+						? "waiting"
+						: live.status === "idle"
+							? "idle"
+							: "working";
 			return {
 				id: stored.id,
 				name: live?.name ?? stored.name,
@@ -121,7 +134,7 @@ function pageState(): PageState {
 	const title = `Pi hub · ${displayName(session)}`;
 	if (session.compose) return { ...base, state: "compose", title, id: session.compose };
 	if (session.status === "waiting" && session.turn) return { ...base, state: "turn", title, turn: session.turn };
-	if (session.status === "working" || session.status === "starting") return { ...base, state: "working", title };
+	if (session.status === "working" || session.status === "starting") return { ...base, state: "working", title, turn: session.live };
 	if (session.turn) return { ...base, state: "turn", title, turn: session.turn };
 	return { ...base, state: "idle", title };
 }
@@ -222,8 +235,22 @@ async function showSession(session: Session) {
 	await showHub();
 }
 
-/** Step through waiting turns, oldest first. `step` is 1 for next and -1 for previous. */
+/** Whether the hub window or the session terminal is on a visible workspace. */
+async function hubOpen(): Promise<boolean> {
+	if (!process.env.NIRI_SOCKET) return page.clients() > 0;
+	for (const pattern of [hubWindow, terminalWindow]) {
+		const window = await niri.findWindow(pattern);
+		if (window && (await niri.isShown(window))) return true;
+	}
+	return false;
+}
+
+/**
+ * Step through waiting turns, oldest first. `step` is 1 for next and -1 for previous.
+ * With the hub closed, the key only opens it, as the toggle key does.
+ */
 async function stepQueue(step: 1 | -1) {
+	if (!(await hubOpen())) return showHub();
 	const queue = waiting();
 	if (!queue.length) {
 		notice = "No turns are waiting for a reply.";
@@ -341,11 +368,71 @@ async function openSession(id: string) {
 	return { status: 200, message: "Resumed." };
 }
 
+/** Move a session file to the trash with the `trash` command, as Pi's `/resume` does, or remove it. */
+function removeSessionFile(file: string): Promise<void> {
+	return new Promise((resolve, reject) =>
+		execFile("trash", ["--", file], { timeout: 5000 }, () => {
+			if (!fs.existsSync(file)) return resolve();
+			fs.promises.unlink(file).then(resolve, reject);
+		}),
+	);
+}
+
+/** End a session the hub runs in tmux and wait for its Pi to exit. */
+async function stopHubSession(live: Session) {
+	await tmux("kill-session", "-t", `=${live.id}`).catch(() => {});
+	await waitFor(() => !live.socket || live.socket.destroyed || live.socket.closed, 3000);
+	sessions.delete(live.id);
+	if (viewing(live)) view = { kind: "manager" };
+}
+
+/**
+ * Stop a running session so it leaves the queue. The hub ends a session it runs; a
+ * session in another terminal is asked to quit, which Pi does once its current run ends.
+ */
+async function stopSession(id: string): Promise<ReplyResult> {
+	const live = sessions.get(id);
+	if (!live) return { status: 404, message: "This session is not running." };
+	if (live.tmux) {
+		await stopHubSession(live);
+		notice = `Stopped ${displayName(live)}.`;
+	} else {
+		if (!live.socket) return { status: 409, message: "This session is not connected. Quit Pi in its terminal." };
+		writeMessage(live.socket, { type: "stop" });
+		live.stopping = true;
+		if (viewing(live)) view = { kind: "manager" };
+		notice = `Asked ${displayName(live)} to quit; Pi quits when its current run ends.`;
+	}
+	publish();
+	return { status: 200, message: "" };
+}
+
+/** Delete a stored session. A session the hub runs is stopped first; one running elsewhere is kept. */
+async function deleteSession(id: string): Promise<ReplyResult> {
+	const live = sessions.get(id);
+	if (live && !live.tmux) return { status: 409, message: "This session runs in another terminal. Quit Pi there first." };
+	// Pi must exit first, so it does not write the file again after the removal.
+	if (live) await stopHubSession(live);
+	const stored = scanSessions(sessionDir).find((session) => session.id === id);
+	if (stored) await removeSessionFile(stored.path);
+	else if (!live) return { status: 404, message: "No such session." };
+	notice = `Deleted ${stored?.name || stored?.firstMessage.slice(0, 40) || id.slice(0, 8)}.`;
+	publish();
+	return { status: 200, message: "" };
+}
+
+async function waitFor(done: () => boolean, timeout: number) {
+	const end = Date.now() + timeout;
+	while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 async function onAction(value: unknown): Promise<ReplyResult | undefined> {
 	if (!value || typeof value !== "object") return undefined;
 	const { action, folder, id } = value as Record<string, unknown>;
 	if (action === "new" && typeof folder === "string" && path.isAbsolute(folder)) return newSession(folder);
 	if (action === "open" && typeof id === "string") return openSession(id);
+	if (action === "delete" && typeof id === "string") return deleteSession(id);
+	if (action === "stop" && typeof id === "string") return stopSession(id);
 	if (action === "add" && typeof folder === "string") {
 		const resolved = path.resolve(folder.replace(/^~(?=$|\/)/, homedir()));
 		if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory()) return { status: 400, message: "No such folder." };
@@ -464,8 +551,14 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 		pendingResults.delete(message.requestId);
 		return;
 	}
+	if (message.type === "progress" && message.turn && typeof message.turn === "object") {
+		session.live = message.turn as Turn;
+		if (viewing(session) && session.status === "working") publish();
+		return;
+	}
 	if (message.type === "working") {
 		session.status = "working";
+		session.live = undefined;
 		session.open = undefined;
 		session.compose = undefined;
 		updateSession(session, message);
@@ -473,6 +566,7 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 		return;
 	}
 	if (message.type === "turn") {
+		session.live = undefined;
 		updateSession(session, message);
 		if (viewing(session) || view.kind === "manager") publish();
 		return;
@@ -528,6 +622,7 @@ async function main() {
 	page = await startServer({
 		root: pageRoot,
 		tokenPrefix: "hub",
+		fieldsFile: toolFieldsFile(),
 		onReply,
 		onDictate,
 		onAction,

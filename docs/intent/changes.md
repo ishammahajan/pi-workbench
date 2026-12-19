@@ -296,6 +296,22 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   the `ytf` key to the hyper combination in the youtube-fuel repository and removed
   the old annotate `Mod+O` include. See [decision 010](../decisions/010-session-hub.md).
 
+## Version 21: Deleting sessions and a dictation button
+
+- **C33, delete and dictate with the mouse:** The user asked for "some action to
+  delete a session" in the hub's manager, and, in the turn view, "a mic button next
+  to the line, just like how there is a comment button when you hover on the line, so
+  that I can immediately comment and start saying something just with the mouse."
+  See [decision 010](../decisions/010-session-hub.md) and
+  [decision 006](../decisions/006-annotate-extension.md). Pending user review.
+- **C34, stop a session:** The user asked for "an option to stop a running session so
+  that it doesn't come in the queue of `Hyper+N` and `Hyper+P`." See
+  [decision 010](../decisions/010-session-hub.md). Pending user review.
+- **C35, queue keys open a closed hub:** The user asked for "Hyper+N/P to open the
+  next awaiting session only if the window is already open. On a closed window, it
+  should do the same thing as Hyper+A." See
+  [decision 010](../decisions/010-session-hub.md). Pending user review.
+
 ## Version 22: Installed command-line tools
 
 - **C36, name the installed CLI tools:** The user asked for instructions on the
@@ -305,6 +321,20 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   They chose to place the list in the tool-use section of `APPEND_SYSTEM.md` rather
   than in `AGENTS.md`. `docs/porting.md` now tells adopters to replace the list.
   Pending user review.
+
+## Version 23: Live turns and tool fields
+
+- **C37, follow the agent in the annotate window:** The user saw the annotate window
+  show nothing while the agent works, with the work visible only in the terminal, and
+  asked "to display the agent turn live as it happens within the annotate window
+  itself." Thinking blocks are expanded by default. Each tool's input and output show
+  as JSON key-value fields: the block lists the available field names, a click shows
+  or hides a field as a key-value pair, and the choice is remembered per tool for
+  every display of that tool, including while it runs. Implementation choices,
+  pending user review: the live view is in the hub window only, because the
+  standalone window closes while the agent works; tool blocks also start open; no
+  fields are selected at first. See [decision 010](../decisions/010-session-hub.md)
+  and [decision 006](../decisions/006-annotate-extension.md).
 
 ## Future entries
 
