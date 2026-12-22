@@ -43,7 +43,7 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-claude-code": "github:earendil-works/pi-claude-code#d5b5e04c314d3452d357174d16d10dda34daa2d2",
+    "@earendil-works/pi-claude-code": "github:earendil-works/pi-claude-code#53f46bb5f05ac97c01f077b5bc7b6bb765ce415f",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "22.19.19",
     "@types/ws": "8.18.2",

@@ -23,7 +23,7 @@ documentation and source; a CLM session has not yet confirmed it.
 
 As in 004: every launch passes the package with `--extension` while keeping
 `--no-extensions`, and default settings declare it for ordinary installed-profile
-runs. The package has no npm release or tags, so it is pinned to commit `d5b5e04`
+runs. The package has no npm release or tags, so it is pinned to commit `53f46bb`
 as `git:github.com/earendil-works/pi-claude-code@<commit>`; the development
 dependency uses the same commit for the offline loading test.
 

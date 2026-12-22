@@ -17,7 +17,7 @@ const extensionSources = {
 /** Development-only content left out of profile copies. */
 const unpackedNames = new Set([".github", "__tests__", "node_modules"]);
 const instructionNames = ["AGENTS.md", "APPEND_SYSTEM.md"];
-export const claudeCodeCommit = "d5b5e04c314d3452d357174d16d10dda34daa2d2";
+export const claudeCodeCommit = "53f46bb5f05ac97c01f077b5bc7b6bb765ce415f";
 export const claudeCodePackage = `git:github.com/earendil-works/pi-claude-code@${claudeCodeCommit}`;
 export const webAccessPackage = "npm:pi-web-access@0.48.0";
 
