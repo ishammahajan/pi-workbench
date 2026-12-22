@@ -6,12 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import {
+	createEventBus,
 	DefaultResourceLoader,
 	type ExtensionAPI,
 	type SessionEntry,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import annotate from "../extensions/annotate/index.ts";
+import { describeContext, measure } from "../extensions/annotate/session-info.ts";
 import { startServer } from "../extensions/annotate/server.ts";
 import { collectTurn, formatReply, hasText, lastTurn } from "../extensions/annotate/turn.ts";
 
@@ -224,16 +226,26 @@ function fakePi() {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: string[] = [];
+	const sentOptions: unknown[] = [];
+	const events = createEventBus();
 	const pi = {
+		events,
 		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
 		registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
 			commands.set(name, command),
 		exec: async () => ({ code: 1, stdout: "", stderr: "", killed: false, truncated: false }),
 		getSessionName: () => undefined,
-		sendUserMessage: (text: string) => sent.push(text),
+		getCommands: () => [
+			{ name: "skill:review-work", description: "Review.", source: "skill", sourceInfo: {} },
+			{ name: "annotate", source: "extension", sourceInfo: {} },
+		],
+		sendUserMessage: (text: string, options?: unknown) => {
+			sent.push(text);
+			sentOptions.push(options);
+		},
 	};
 	annotate(pi as unknown as ExtensionAPI);
-	return { handlers, commands, sent };
+	return { handlers, commands, sent, sentOptions, events };
 }
 
 function fakeContext(entries: SessionEntry[]) {
@@ -242,7 +254,15 @@ function fakeContext(entries: SessionEntry[]) {
 		hasUI: true,
 		cwd: "/work/project",
 		isIdle: () => state.idle,
-		sessionManager: { getBranch: () => entries },
+		model: { id: "test-model" },
+		getContextUsage: () => ({ tokens: 400, contextWindow: 1000, percent: 40 }),
+		sessionManager: {
+			getBranch: () => entries,
+			getEntries: () => entries,
+			getSessionId: () => "session-1",
+			getHeader: () => ({ timestamp: "2026-01-02T03:04:05.000Z" }),
+			buildSessionProjection: () => ({ messages: [] }),
+		},
 		ui: {
 			notify: (text: string) => state.notices.push(text),
 			getEditorText: () => state.editor,
@@ -295,7 +315,7 @@ test("a settled turn opens the page, and a reply from it reaches Pi", async (t) 
 });
 
 /** The first state the page's event stream sends. */
-function firstState(url: string): Promise<{ state: string; id?: string }> {
+function firstState(url: string): Promise<{ state: string; id?: string; session?: unknown; commands?: unknown }> {
 	return new Promise((resolve, reject) => {
 		http
 			.get(new URL("events", url), (response) => {
@@ -324,6 +344,74 @@ test("/annotate new opens a page for a new message in a fresh session", async (t
 	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);
 	assert.deepEqual(sent, ["Build it."]);
 	assert.equal((await post(url, { turnId: state.id, action: "send", reply: "again", annotations: [] })).status, 409);
+});
+
+test("a reply that starts with /skill:name is sent for Pi to expand", async (t) => {
+	const browserUrl = recordingBrowser(t);
+	const { handlers, sent, sentOptions } = fakePi();
+	const { ctx } = fakeContext(branch);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	const url = await waitFor(browserUrl);
+	const text = "/skill:review-work Check it.";
+	const reply = await post(url, { turnId: "a3", action: "send", reply: text, annotations: [] });
+	assert.equal(reply.status, 200);
+	assert.deepEqual(sent, [text]);
+	assert.deepEqual(sentOptions, [{ expandPromptTemplates: true }]);
+});
+
+test("context sizes are split by kind and scaled to Pi's total", () => {
+	const text = (length: number) => "x".repeat(length);
+	const messages = [
+		{ role: "system", content: "", sections: { preamble: text(40), project_context: text(80), skills: text(20), gone: null } },
+		{ role: "user", content: text(40) },
+		{ role: "assistant", content: [{ type: "thinking", thinking: text(8) }, { type: "text", text: text(12) }] },
+		{ role: "toolResult", content: [{ type: "text", text: text(200) }] },
+	] as unknown as Parameters<typeof measure>[0];
+	const sizes = measure(messages);
+	assert.deepEqual(sizes, {
+		"System prompt": 10,
+		"Instruction files": 20,
+		"Skill list": 5,
+		"Your messages": 10,
+		Thinking: 2,
+		"Agent replies": 3,
+		"Tool calls and results": 50,
+	});
+	const context = describeContext({ tokens: 200, contextWindow: 1000, percent: 20 }, sizes);
+	assert.deepEqual(context?.parts[0], { name: "System prompt", tokens: 20 });
+	assert.equal(context?.parts.reduce((sum, part) => sum + part.tokens, 0), 200);
+	// Right after compaction Pi has no total, so the estimates stay unscaled.
+	assert.deepEqual(describeContext({ tokens: null, contextWindow: 1000, percent: null }, { Thinking: 2 }), {
+		tokens: null,
+		window: 1000,
+		parts: [{ name: "Thinking", tokens: 2 }],
+	});
+	// CLM's budget is the limit only when it is below the model's window.
+	const usage = { tokens: 200, contextWindow: 1000, percent: 20 };
+	assert.equal(describeContext(usage, sizes, 500)?.budget, 500);
+	assert.equal(describeContext(usage, sizes, 2000)?.budget, undefined);
+});
+
+test("the page receives the session details and the skills and prompts", async (t) => {
+	const browserUrl = recordingBrowser(t);
+	const { handlers, events } = fakePi();
+	const { ctx } = fakeContext(branch);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	events.emit("pi-clm:budget", 800);
+	handlers.get("context_with_system")!({ messages: [{ role: "user", content: "question" }] }, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	const state = await firstState(await waitFor(browserUrl));
+	assert.deepEqual(state.commands, [{ name: "skill:review-work", description: "Review." }], "no extension commands");
+	assert.deepEqual(state.session, {
+		cwd: "/work/project",
+		id: "session-1",
+		firstMessage: "earlier",
+		model: "test-model",
+		started: "2026-01-02T03:04:05.000Z",
+		context: { tokens: 400, window: 1000, budget: 800, parts: [{ name: "Your messages", tokens: 400 }] },
+	});
 });
 
 test("Pi loads the annotate extension with zero errors", async (t) => {

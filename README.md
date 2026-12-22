@@ -111,7 +111,17 @@ to stop, or Esc to cancel. Set `GEMINI_API_KEY` in the environment or in the pro
 `pw-record` from PipeWire.
 Pi receives each excerpt as a Markdown quote followed by your comment. **To editor**
 puts the reply in Pi's editor instead, as does **Send** while Pi is busy. Thinking and
-tool output are shown but cannot be annotated.
+tool output are shown but cannot be annotated. A message that starts with `/skill:name`,
+a prompt template, or an extension command runs it, as in Pi's editor; with comments,
+the quotes come first, so the command is sent as text. Typing `/` at the start of the
+reply lists the session's skills and prompt templates: type to filter, use the arrow keys
+to move, Enter or Tab to insert, and Esc to close.
+
+A bar at the top shows the session (name or first message, folder, model, start time,
+and the end of its ID) and how much of the context is in use. The limit is the bundled
+CLM's budget (`PI_CLM_BUDGET` or `/clm budget`), or the model's context window
+when CLM is off or has no smaller budget. Pi reports the total; the split into kinds,
+such as instruction files and tool results, is estimated from text length.
 
 - `/annotate` opens the window for the last turn; `/annotate auto off` stops automatic
   opening for the current process.

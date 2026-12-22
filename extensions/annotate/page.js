@@ -18,6 +18,8 @@ const hint = element("hint");
 const commentButton = /** @type {HTMLButtonElement} */ (element("comment"));
 const reply = /** @type {HTMLTextAreaElement} */ (element("reply"));
 const buttons = /** @type {HTMLButtonElement[]} */ ([element("send"), element("to-editor")]);
+const sessionBar = element("session");
+const menu = element("commands");
 
 const highlight = new Highlight();
 const active = new Highlight();
@@ -52,6 +54,11 @@ let shown = null;
  * @type {Record<string, { input: string[], output: string[] }>}
  */
 let toolFields = {};
+/**
+ * Skills and prompt templates the reply can start with.
+ * @type {{ name: string, description?: string }[]}
+ */
+let commands = [];
 /** @type {WeakMap<HTMLElement, any>} */
 const toolBlocks = new WeakMap();
 
@@ -73,6 +80,7 @@ function clearDraft() {
 	active.clear();
 	list.replaceChildren();
 	reply.value = "";
+	closeMenu();
 	updateControls();
 }
 
@@ -427,9 +435,156 @@ async function managerAction(body) {
 	}
 }
 
+/** Kinds of context in color order, as in `session-info.ts`. */
+const partNames = [
+	"System prompt",
+	"Instruction files",
+	"Skill list",
+	"Tool definitions",
+	"Your messages",
+	"Agent replies",
+	"Thinking",
+	"Tool calls and results",
+	"Notes and summaries",
+];
+
+/** @param {number} tokens */
+const count = (tokens) => (tokens < 1000 ? String(tokens) : `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k`);
+
+/** The session details shown, so live updates redraw the bar only when they change. */
+let shownSession = "";
+
+/**
+ * Show which session this is and what fills its context window.
+ * @param {any} [session]
+ */
+function renderSession(session) {
+	sessionBar.hidden = !session;
+	const json = JSON.stringify(session) ?? "";
+	if (!session || json === shownSession) return;
+	shownSession = json;
+	const line = make("div", "session-line");
+	const name = make("strong", "session-name", session.name || session.firstMessage || "New session");
+	name.title = session.firstMessage ? `First message: ${session.firstMessage}` : "";
+	const folder = make("span", "", session.cwd.split("/").filter(Boolean).at(-1) ?? session.cwd);
+	folder.title = session.cwd;
+	line.append(name, folder);
+	if (session.model) line.append(make("span", "", session.model));
+	if (session.started)
+		line.append(make("span", "", `started ${new Date(session.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`));
+	if (session.id) {
+		// Session IDs start with their creation time, so the end tells them apart.
+		const id = make("span", "", `…${session.id.slice(-6)}`);
+		id.title = `Session ${session.id}`;
+		line.append(id);
+	}
+	const context = session.context;
+	if (!context) return sessionBar.replaceChildren(line);
+	const bar = make("div", "context-bar");
+	const parts = make("div", "context-parts");
+	const known = typeof context.tokens === "number";
+	const limit = context.budget ?? context.window;
+	const total = make(
+		"span",
+		"total",
+		known
+			? `${count(context.tokens)} of ${count(limit)} tokens (${Math.round((context.tokens / limit) * 100)}%)`
+			: `${count(limit)} token limit; use is known after the next reply`,
+	);
+	total.title = context.budget
+		? `The limit is pi-clm's budget. The model's context window is ${count(context.window)} tokens.`
+		: "The limit is the model's context window.";
+	parts.title = "Pi reports the total. The amount for each kind is an estimate from text length.";
+	parts.append(total);
+	for (const part of context.parts) {
+		const color = `part-${partNames.indexOf(part.name)}`;
+		const segment = make("span", color);
+		segment.style.width = `${(part.tokens / limit) * 100}%`;
+		segment.title = `${part.name}: about ${count(part.tokens)}`;
+		bar.append(segment);
+		const label = make("span");
+		label.append(make("span", `swatch ${color}`), `${part.name} ~${count(part.tokens)}`);
+		parts.append(label);
+	}
+	sessionBar.replaceChildren(line, bar, parts);
+}
+
+function closeMenu() {
+	menu.hidden = true;
+	menu.replaceChildren();
+	reply.removeAttribute("aria-activedescendant");
+}
+
+/** @param {number} index */
+function selectCommand(index) {
+	const items = [...menu.children];
+	const chosen = items[(index + items.length) % items.length];
+	for (const item of items) item.setAttribute("aria-selected", String(item === chosen));
+	chosen.scrollIntoView({ block: "nearest" });
+	reply.setAttribute("aria-activedescendant", chosen.id);
+}
+
+/** @param {string} name */
+function insertCommand(name) {
+	reply.value = `/${name} `;
+	closeMenu();
+	reply.focus();
+}
+
+/**
+ * List matching skills and prompts while the reply is only a slash and part of a name.
+ * With comments, their quotes come first, so Pi would not run the command.
+ */
+function updateMenu() {
+	closeMenu();
+	const typed = /^\/(\S*)$/.exec(reply.value)?.[1].toLowerCase();
+	if (typed === undefined || annotations.length) return;
+	/** @param {{ name: string }} command */
+	const starts = ({ name }) =>
+		[name, name.replace(/^skill:/, "")].some((text) => text.toLowerCase().startsWith(typed));
+	const matches = commands.filter((command) => command.name.toLowerCase().includes(typed));
+	matches.sort((a, b) => Number(starts(b)) - Number(starts(a)));
+	if (!matches.length) return;
+	menu.append(
+		...matches.map((command, index) => {
+			const item = make("li");
+			item.id = `command-${index}`;
+			item.setAttribute("role", "option");
+			item.dataset.name = command.name;
+			item.title = command.description ?? "";
+			item.append(make("code", "", `/${command.name}`), make("div", "description", command.description));
+			// Keep the focus in the reply, whose loss closes the menu.
+			item.addEventListener("mousedown", (event) => event.preventDefault());
+			item.addEventListener("click", () => insertCommand(command.name));
+			return item;
+		}),
+	);
+	menu.hidden = false;
+	selectCommand(0);
+}
+
+/**
+ * Handle a key while the menu is open.
+ * @param {KeyboardEvent} event
+ * @returns {boolean} whether the menu used the key
+ */
+function menuKey(event) {
+	if (menu.hidden || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+	const items = /** @type {HTMLElement[]} */ ([...menu.children]);
+	const index = items.findIndex((item) => item.getAttribute("aria-selected") === "true");
+	if (event.key === "ArrowDown") selectCommand(index + 1);
+	else if (event.key === "ArrowUp") selectCommand(index - 1);
+	else if (event.key === "Enter" || event.key === "Tab") insertCommand(items[index].dataset.name ?? "");
+	else if (event.key === "Escape") closeMenu();
+	else return false;
+	return true;
+}
+
 /** @param {any} state */
 function render(state) {
 	document.title = state.title;
+	commands = state.commands ?? [];
+	renderSession(state.session);
 	hub = Boolean(state.hub);
 	document.body.classList.toggle("manager", state.state === "manager");
 	if (state.notice) showResult(state.notice);
@@ -624,6 +779,7 @@ function keyterms(scope) {
 /** @param {HTMLTextAreaElement} field @param {string[]} terms */
 async function dictate(field, terms) {
 	if (dictating) return;
+	closeMenu();
 	dictating = { field, before: field.value, stopping: false, backup: false };
 	field.readOnly = true;
 	field.classList.add("listening");
@@ -691,6 +847,8 @@ commentButton.addEventListener("click", () => {
 });
 document.addEventListener("selectionchange", placeCommentButton);
 turnView.addEventListener("scroll", placeCommentButton);
+reply.addEventListener("input", updateMenu);
+reply.addEventListener("blur", closeMenu);
 element("send").addEventListener("click", () => submit("send"));
 element("to-editor").addEventListener("click", () => submit("editor"));
 document.addEventListener("keydown", (event) => {
@@ -705,6 +863,10 @@ document.addEventListener("keydown", (event) => {
 		else if (event.key === "Escape") cancelDictation();
 		else if (event.key !== "Enter") return;
 		// Enter waits until dictation ends, so a comment is not left listening.
+		event.preventDefault();
+		return;
+	}
+	if (target === reply && menuKey(event)) {
 		event.preventDefault();
 		return;
 	}

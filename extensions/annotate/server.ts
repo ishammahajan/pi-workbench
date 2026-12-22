@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { maxKeytermLength, maxKeyterms } from "./dictate.ts";
+import type { Command, SessionInfo } from "./session-info.ts";
 import type { Annotation, Turn } from "./turn.ts";
 
 /** A project in the session hub's manager view. */
@@ -23,9 +24,16 @@ export interface ManagerProject {
 
 /**
  * What the page shows. `hub` marks the session hub's shared window, which stays open
- * between turns instead of closing itself.
+ * between turns instead of closing itself. `session` fills the bar at the top, and
+ * `commands` the menu that opens on a slash in the reply.
  */
-export type PageState = { title: string; hub?: boolean; notice?: string } & (
+export type PageState = {
+	title: string;
+	hub?: boolean;
+	notice?: string;
+	session?: SessionInfo;
+	commands?: Command[];
+} & (
 	| { state: "idle" }
 	/** `turn` is the turn so far, shown live; only the session hub sends it. */
 	| { state: "working"; turn?: Turn }

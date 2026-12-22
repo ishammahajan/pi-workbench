@@ -115,6 +115,8 @@ import {
 } from "./viewer.ts";
 
 const STATUS_KEY = "live-context";
+/** Pi event that tells other extensions the configured budget in tokens, or undefined when none applies. */
+const BUDGET_EVENT = "pi-clm:budget";
 const NOTICE_TYPE = "live-context-notice";
 const CONTINUITY_MESSAGE_TYPE = "live-context-continuity";
 const EXTENSION_DIR = dirname(fileURLToPath(import.meta.url));
@@ -615,6 +617,7 @@ export default function liveContextExtension(pi: ExtensionAPI, options: LiveCont
 			STATUS_KEY,
 			editingMode === "clm" ? clmFooterText(ctx) : outcomeText(state, observedUsage, currentContextView),
 		);
+		pi.events?.emit(BUDGET_EVENT, editingMode === "clm" && state.enabled ? budgetPolicy.contextBudget : undefined);
 	}
 
 	/** Record the provider-reported size of the first request served by a new revision. */

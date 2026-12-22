@@ -8,6 +8,7 @@
 		<script type="module" src="page.js"></script>
 	</head>
 	<body>
+		<header id="session" aria-label="Session" hidden></header>
 		<main>
 			<article id="turn" aria-label="Last agent turn" tabindex="-1">
 				<p class="placeholder">Connecting to Pi…</p>
@@ -21,7 +22,9 @@
 					<kbd>h</kbd> goes to the reply, <kbd>Enter</kbd> returns to the blocks.</p>
 				<ol id="annotations"></ol>
 				<label for="reply">Reply</label>
-				<textarea id="reply" rows="6" placeholder="General reply (optional)"></textarea>
+				<textarea id="reply" rows="6" placeholder="General reply (optional); / lists skills and prompts"
+					aria-controls="commands" aria-autocomplete="list"></textarea>
+				<ul id="commands" role="listbox" aria-label="Skills and prompts" hidden></ul>
 				<div class="actions">
 					<button id="to-editor" type="button">To editor</button>
 					<button id="send" type="button" class="primary" title="Ctrl+Enter">Send</button>

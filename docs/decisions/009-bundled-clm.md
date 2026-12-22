@@ -19,6 +19,9 @@ makes it portable without a fork.
 - **Source:** `packages/pi-clm/`, imported with `git subtree add` from the local
   clone's `fix/note-without-thinking` branch. The history is kept: upstream v1.1.0
   (`d7ab949`), the fix (`3228051`), and the steering brief change (`4a8dedd`).
+- **Budget event:** a local patch to `updateStatus` in `src/index.ts` emits
+  `pi-clm:budget` with the configured budget, or undefined when CLM is off or has none,
+  for the annotate window's session bar (C42).
 - **Loading:** preparing a profile copies the package into `extensions/pi-clm/`, like
   the annotate extension, leaving out `.github/`, `src/__tests__/`, and `node_modules/`.
   The launcher loads it through the personal-extension path, and an installed profile

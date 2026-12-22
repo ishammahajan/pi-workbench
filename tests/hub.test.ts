@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
-import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
@@ -76,11 +76,13 @@ function fakePi(sessionId: string, cwd: string, turnId = "a1") {
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: string[] = [];
 	const pi = {
+		events: createEventBus(),
 		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
 		registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
 			commands.set(name, command),
 		exec: async () => ({ code: 1, stdout: "", stderr: "", killed: false, truncated: false }),
 		getSessionName: () => undefined,
+		getCommands: () => [{ name: "skill:review-work", source: "skill" }],
 		sendUserMessage: (text: string) => sent.push(text),
 	};
 	annotate(pi as unknown as ExtensionAPI);
@@ -96,7 +98,11 @@ function fakePi(sessionId: string, cwd: string, turnId = "a1") {
 				{ type: "message", id: turnId, message: { role: "assistant", content: [{ type: "text", text: "Answer." }] } },
 			] as unknown as SessionEntry[],
 			getSessionId: () => sessionId,
+			getEntries: () => [],
+			getHeader: () => null,
+			buildSessionProjection: () => ({ messages: [] }),
 		},
+		getContextUsage: () => ({ tokens: 10, contextWindow: 100, percent: 10 }),
 		ui: { notify: () => {}, getEditorText: () => "", setEditorText: () => {} },
 	};
 	return { handlers, commands, sent, ctx, shutdowns };
@@ -197,6 +203,15 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	const shown = await waitFor(() => stream.states.find((state) => state.state === "turn"));
 	assert.equal(shown.hub, true);
 	assert.equal((shown.turn as { id: string }).id, "a1");
+	assert.equal((shown.session as { id: string }).id, "session-1");
+	assert.deepEqual(shown.commands, [{ name: "skill:review-work" }]);
+	// Compacting between turns updates the session bar.
+	ctx.getContextUsage = () => ({ tokens: 5, contextWindow: 100, percent: 5 });
+	handlers.get("session_compact")!({}, ctx);
+	await waitFor(() => {
+		const session = stream.states.at(-1)?.session as { context?: { tokens: number } } | undefined;
+		return session?.context?.tokens === 5 ? true : undefined;
+	});
 
 	const reply = await post(url, "reply", { turnId: "a1", action: "send", reply: "Thanks.", annotations: [] });
 	assert.deepEqual([reply.status, reply.body], [200, "Sent."]);

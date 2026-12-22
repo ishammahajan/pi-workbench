@@ -1434,6 +1434,21 @@ describe("pi-clm entry point", () => {
 		} finally { await emit(harness, "session_shutdown", {}); }
 	});
 
+	test("CLM: the budget is announced at start, on change, and when CLM is off", async () => {
+		const harness = createHarness();
+		const announced: unknown[] = [];
+		(harness.pi as any).events = { emit: (channel: string, data: unknown) => channel === "pi-clm:budget" && announced.push(data) };
+		liveContextExtension(harness.pi, { editingMode: "clm", budget: { contextBudget: 1000, reserve: 100 } });
+		await emit(harness, "session_start", { reason: "startup" });
+		try {
+			assert.equal(announced.at(-1), 1000);
+			await harness.commands.get("clm").handler("budget 500", harness.ctx);
+			assert.equal(announced.at(-1), 500);
+			await harness.commands.get("clm").handler("off", harness.ctx);
+			assert.equal(announced.at(-1), undefined);
+		} finally { await emit(harness, "session_shutdown", {}); }
+	});
+
 	test("CLM: /clm budget takes effect immediately in status and the viewer model", async () => {
 		const harness = createHarness();
 		liveContextExtension(harness.pi, { editingMode: "clm", budget: { contextBudget: 1000, reserve: 100 } });

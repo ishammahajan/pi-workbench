@@ -23,6 +23,7 @@ import {
 	startServer,
 	toolFieldsFile,
 } from "../extensions/annotate/server.ts";
+import type { Command, SessionInfo } from "../extensions/annotate/session-info.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import * as niri from "./niri.ts";
 import { addFolder, devFolders, listProjects, readAddedFolders, scanSessions } from "./sessions.ts";
@@ -47,6 +48,9 @@ interface Session {
 	id: string;
 	cwd: string;
 	name?: string;
+	/** Details for the page's session bar, and commands for the reply; an older extension sends neither. */
+	info?: SessionInfo;
+	commands?: Command[];
 	socket?: net.Socket;
 	status: "starting" | "idle" | "working" | "waiting";
 	turn?: Turn;
@@ -133,10 +137,12 @@ function projects(): ManagerProject[] {
 
 /** The page state for the current view. */
 function pageState(): PageState {
-	const base = { hub: true, notice };
-	if (view.kind === "manager") return { ...base, state: "manager", title: "Pi hub · Sessions", projects: projects() };
+	const window = { hub: true, notice };
+	if (view.kind === "manager") return { ...window, state: "manager", title: "Pi hub · Sessions", projects: projects() };
 	const session = sessions.get(view.id);
-	if (!session) return { ...base, state: "idle", title: "Pi hub" };
+	if (!session) return { ...window, state: "idle", title: "Pi hub" };
+	const details = session.info ?? { id: session.id, name: session.name, cwd: session.cwd };
+	const base = { ...window, session: details, commands: session.commands };
 	const title = `Pi hub · ${displayName(session)}`;
 	if (session.compose) return { ...base, state: "compose", title, id: session.compose };
 	if (session.status === "waiting" && session.turn) return { ...base, state: "turn", title, turn: session.turn };
@@ -561,7 +567,13 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 	}
 	if (message.type === "progress" && message.turn && typeof message.turn === "object") {
 		session.live = message.turn as Turn;
+		if (message.info && typeof message.info === "object") session.info = message.info as SessionInfo;
 		if (viewing(session) && session.status === "working") publish();
+		return;
+	}
+	if (message.type === "info") {
+		updateSession(session, message);
+		if (viewing(session)) publish();
 		return;
 	}
 	if (message.type === "working") {
@@ -592,6 +604,8 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 /** Apply the session fields an extension reports with its messages. */
 function updateSession(session: Session, message: Record<string, unknown>) {
 	if (typeof message.name === "string") session.name = message.name || undefined;
+	if (message.info && typeof message.info === "object") session.info = message.info as SessionInfo;
+	if (Array.isArray(message.commands)) session.commands = message.commands as Command[];
 	if (typeof message.terminalWindow === "number") session.terminalWindow = message.terminalWindow;
 	if (message.turn && typeof message.turn === "object") session.turn = message.turn as Turn;
 	if (typeof message.waiting === "boolean") {

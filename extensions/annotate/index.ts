@@ -17,6 +17,7 @@ import {
 	startServer,
 	toolFieldsFile,
 } from "./server.ts";
+import { addMessage, type Command, type ContextSizes, describeContext, measure, type SessionInfo } from "./session-info.ts";
 import { collectTurn, formatReply, hasText, lastTurn, type ToolProgress, type Turn } from "./turn.ts";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +83,11 @@ export default function annotate(pi: ExtensionAPI) {
 	const tools = new Map<string, ToolProgress>();
 	let progressTimer: NodeJS.Timeout | undefined;
 	let lastProgress = "";
+	/** Estimated size of each kind of context in the latest request and the messages since. */
+	let sizes: ContextSizes = {};
+	let info: SessionInfo | undefined;
+	/** The bundled CLM's context budget in tokens, when it has one. */
+	let budget: number | undefined;
 	// Distinguishes this session's window from others for compositor focus.
 	const tag = randomBytes(2).toString("hex");
 
@@ -165,14 +171,50 @@ export default function annotate(pi: ExtensionAPI) {
 			return { status: 202, message: "Pi is busy, so the reply was placed in its editor." };
 		}
 		turn = undefined;
-		pi.sendUserMessage(text);
+		// Expand /skill:name, prompt templates, and extension commands, as Pi's editor does.
+		pi.sendUserMessage(text, { expandPromptTemplates: true });
 		return { status: 200, message: "Sent." };
+	}
+
+	/** Update what the page's session bar shows. Pi walks the session for this, so live updates reuse the result. */
+	function refreshInfo(ctx: ExtensionContext): SessionInfo {
+		const manager = ctx.sessionManager;
+		const first = manager.getEntries().find((entry) => entry.type === "message" && entry.message.role === "user");
+		const content = first?.type === "message" && first.message.role === "user" ? first.message.content : "";
+		const text = typeof content === "string" ? content : content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+		info = {
+			cwd: ctx.cwd,
+			id: manager.getSessionId(),
+			name: pi.getSessionName(),
+			firstMessage: text.trim().replace(/\s+/g, " ").slice(0, 200),
+			model: ctx.model?.id,
+			started: manager.getHeader()?.timestamp,
+			context: describeContext(ctx.getContextUsage(), sizes, budget),
+		};
+		return info;
+	}
+
+	/** Skills and prompt templates; Pi's built-in commands work only in its terminal. */
+	function commands(): Command[] {
+		return pi
+			.getCommands()
+			.filter((command) => command.source !== "extension")
+			.map(({ name, description }) => ({ name, description }));
 	}
 
 	/** Session fields the hub shows. */
 	function describe(ctx: ExtensionContext) {
-		return { name: pi.getSessionName() ?? "", cwd: ctx.cwd, terminalWindow };
+		return {
+			name: pi.getSessionName() ?? "",
+			cwd: ctx.cwd,
+			terminalWindow,
+			info: refreshInfo(ctx),
+			commands: commands(),
+		};
 	}
+
+	/** The same fields for this session's own page. */
+	const pageFields = (ctx: ExtensionContext) => ({ title: title(ctx), session: refreshInfo(ctx), commands: commands() });
 
 	/** Connect to the session hub when it runs. Called again at each turn, so a restarted hub is found. */
 	function connect(ctx: ExtensionContext): Promise<net.Socket | undefined> {
@@ -316,10 +358,10 @@ export default function annotate(pi: ExtensionAPI) {
 			progressTimer = undefined;
 			if (!hub || !context) return;
 			const live = collectTurn(context.sessionManager.getBranch(), { streaming, tools });
-			const message = live && JSON.stringify(live);
+			const message = live && JSON.stringify({ live, info });
 			if (!message || message === lastProgress) return;
 			lastProgress = message;
-			writeMessage(hub, { type: "progress", turn: live });
+			writeMessage(hub, { type: "progress", turn: live, info });
 		}, progressIntervalMs);
 	}
 
@@ -342,8 +384,36 @@ export default function annotate(pi: ExtensionAPI) {
 	});
 	pi.on("message_end", (event) => {
 		if (event.message.role === "assistant") streaming = event.message;
+		addMessage(sizes, event.message);
 		scheduleProgress();
 	});
+	// The request as sent, after other extensions changed it; later messages are added as they end.
+	pi.on("context_with_system", (event, ctx) => {
+		sizes = measure(event.messages);
+		refreshInfo(ctx);
+		scheduleProgress();
+	});
+	pi.on("turn_end", (_event, ctx) => {
+		refreshInfo(ctx);
+		scheduleProgress();
+	});
+	const remeasure = (ctx: ExtensionContext) => {
+		sizes = measure(ctx.sessionManager.buildSessionProjection().messages);
+	};
+	// These can happen between turns, when no other message would update the hub.
+	const contextReplaced = (_event: unknown, ctx: ExtensionContext) => {
+		remeasure(ctx);
+		if (hub) writeMessage(hub, { type: "info", ...describe(ctx) });
+	};
+	// CLM announces its budget when a session starts, perhaps after this extension's hello, and when it changes.
+	pi.events.on("pi-clm:budget", (value) => {
+		const next = typeof value === "number" ? value : undefined;
+		if (next === budget) return;
+		budget = next;
+		if (hub && context) writeMessage(hub, { type: "info", ...describe(context) });
+	});
+	pi.on("session_compact", contextReplaced);
+	pi.on("session_tree", contextReplaced);
 	pi.on("tool_execution_start", (event) => {
 		tools.set(event.toolCallId, {});
 		scheduleProgress();
@@ -359,6 +429,7 @@ export default function annotate(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		context = ctx;
+		remeasure(ctx);
 		// A resumed session's last turn still waits for a reply; the hub shows and queues it.
 		const latest = lastTurn(ctx.sessionManager.getBranch());
 		turn = hasText(latest) ? latest : undefined;
@@ -377,7 +448,7 @@ export default function annotate(pi: ExtensionAPI) {
 		if (linked) writeMessage(linked, { type: "working", ...describe(ctx) });
 		// The page closes itself while the agent works, so the next turn opens a new window.
 		launchedAt = 0;
-		if (server) (await server).publish({ state: "working", title: title(ctx) });
+		if (server) (await server).publish({ state: "working", ...pageFields(ctx) });
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
@@ -396,7 +467,7 @@ export default function annotate(pi: ExtensionAPI) {
 		}
 		if (!hasText(latest)) return;
 		turn = latest;
-		const state: PageState = { state: "turn", title: title(ctx), turn: latest };
+		const state: PageState = { state: "turn", ...pageFields(ctx), turn: latest };
 		try {
 			if (auto && !event.aborted) await show(ctx, state, false);
 			else if (server) (await server).publish(state);
@@ -442,7 +513,7 @@ export default function annotate(pi: ExtensionAPI) {
 					return;
 				}
 				launchedAt = 0;
-				await show(ctx, { state: "compose", title: title(ctx), id: turn.id }, true);
+				await show(ctx, { state: "compose", ...pageFields(ctx), id: turn.id }, true);
 				return;
 			}
 			if (words.length) {
@@ -461,7 +532,7 @@ export default function annotate(pi: ExtensionAPI) {
 				return;
 			}
 			launchedAt = 0;
-			await show(ctx, { state: "turn", title: title(ctx), turn: latest }, true);
+			await show(ctx, { state: "turn", ...pageFields(ctx), turn: latest }, true);
 		},
 	});
 }

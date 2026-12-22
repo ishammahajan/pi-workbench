@@ -352,6 +352,26 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   code, and no key terms; see
   [decision 006](../decisions/006-annotate-extension.md).
 
+## Version 25: Skills from the annotate window
+
+- **C39, commands in annotate replies:** Project skills did not work from the annotate
+  window. The user approved expanding `/skill:name` there, along with the prompt
+  templates and extension commands that the same option enables, when the command
+  starts the message. The user also confirmed that default project trust stays
+  `never` ([decision 002](../decisions/002-native-profiles.md)); see
+  [decision 006](../decisions/006-annotate-extension.md).
+
+## Version 26: Command menu and session bar
+
+- **C40, command menu:** The user asked for a drop-down of commands when a reply starts
+  with a slash, and agreed to list only skills and prompt templates.
+- **C41, session bar:** The user asked for a simple bar at the top of the window that
+  shows what fills the context window, the amount used against the total, and details
+  that identify the session. They were unsure about listing touched files, so the bar
+  leaves them out for now. See [decision 006](../decisions/006-annotate-extension.md).
+- **C42, context limit:** The user asked for the bar to measure against the limit at
+  which CLM asks to compact the session, instead of the model's context window.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

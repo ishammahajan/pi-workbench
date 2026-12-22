@@ -73,6 +73,26 @@ Workbench and an installed profile loads it through Pi's normal discovery.
   and after five minutes (Gemini sessions last at most 10). The key is
   `GEMINI_API_KEY` from the environment, else from `<agent dir>/.env` parsed with
   `util.parseEnv`, so it never enters `process.env`.
+- Commands (C39): Send passes `expandPromptTemplates: true` to `pi.sendUserMessage()`,
+  which otherwise sends `/skill:name`, prompt templates, and extension commands as
+  plain text. Pi expands them only at the start of a message, so not after quotes.
+- Command menu (C40): while the reply is only `/` and part of a name, the page lists
+  matching skills and prompt templates from `pi.getCommands()`. Extension commands are
+  left out of the list but still run when typed in full. Pi's built-in commands, such
+  as `/model`, are not available to extensions. The menu takes the arrow keys, Enter,
+  Tab, and Esc only while open, and stays closed when there are comments.
+- Session bar (C41): `session-info.ts` builds the session details and the context
+  sizes. The total and the window size come from `ctx.getContextUsage()`. The limit
+  shown is the bundled CLM's budget when it is smaller than the window (C42). CLM
+  announces it as the `pi-clm:budget` event on Pi's extension event bus, because
+  `/clm` can change it during a session; reading `PI_CLM_BUDGET` would miss that. The
+  budget is the figure CLM's reminders use, which come at fractions of it. The split is
+  measured on `context_with_system`, so it reflects changes other extensions make in
+  `context` handlers, such as the bundled CLM's. Each kind uses Pi's estimate of four
+  characters per token, and the results are scaled to add up to the total. A provider
+  can still add text of its own, which the scaling spreads over all kinds. After
+  compaction Pi has no total until the next reply, and the bar says so. The bar does
+  not list touched files, which the user was unsure about.
 - Dictation backup (C38): when `OPENROUTER_API_KEY` is set (read the same way) and
   Gemini fails before the stop (connection error or abnormal close), `dictate.ts`
   closes the Gemini socket, sends the page a `notice` event that names the failure

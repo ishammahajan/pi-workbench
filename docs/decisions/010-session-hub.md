@@ -68,6 +68,10 @@ window behavior of [decision 006](006-annotate-extension.md) (C24).
   disabled until the turn ends; the finished turn then replaces the live view in
   place, with the last text block selected. The standalone window, without the hub,
   still closes while the agent works.
+- **Session bar and command menu (C40, C41):** each extension message about a session
+  carries its details, context sizes, and commands, which the hub keeps and adds to the
+  page state. `progress` messages carry the context sizes too, so the bar follows a
+  working session. A session with an older extension shows only its folder, name, and ID.
 
 ### Key bindings
 
