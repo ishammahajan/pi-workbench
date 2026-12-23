@@ -40,6 +40,24 @@ a meaningful style decision needs it. See `docs/instruction-sources.md` for the
 instruction-authoring references already considered. Preserve important warnings,
 qualifications, and exact source excerpts. Keep each rule in one maintained place.
 
+## Releasing hub changes
+
+A running hub keeps its old code until it restarts. The user may be working from their
+phone, so do the release yourself, but only after they approve it:
+
+1. Finish the change and run `npm run check`. A hub that fails to start cuts off the
+   phone, and only the laptop can fix that.
+2. Tell the user what will be committed, pushed, deployed, and restarted, and that the
+   restart ends every session the hub runs. Wait for a clear yes. Approval covers that
+   release only, not later ones.
+3. Commit and push. If the phone protocol changed, also commit, push, and deploy Stuff
+   (`~/dev/projects/stuff.isham`, see **Deployment** in its `CLAUDE.md`), and wait until
+   the deployment succeeds.
+4. As the last action of the turn, run `hub/restart.sh`. Never run
+   `systemctl --user restart pi-hub` from a session, because it ends that session.
+5. Tell the user to wait about two minutes, reload the Pi screen, and resume the session
+   under Projects. When they return, check `journalctl --user -u pi-hub-restart -u pi-hub`.
+
 ## Boundaries and verification
 
 An explicit implementation request authorizes reversible in-scope changes. Keep

@@ -394,6 +394,13 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   Workbench owns everything about Pi, and Stuff only shows it. See
   [decision 010](../decisions/010-session-hub.md).
 
+## Version 30: Releases from the phone
+
+- **C46, approved releases:** The user wants the agent to commit, push, deploy Stuff, and
+  restart the hub itself, so that a release never needs the laptop, but only after they
+  approve that release. The steps are in `AGENTS.md`, and `hub/restart.sh` restarts the
+  hub from inside one of its sessions.
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's
