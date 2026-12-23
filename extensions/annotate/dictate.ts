@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
@@ -61,6 +61,13 @@ export interface Dictation {
 	cancel(): void;
 }
 
+/** Where the audio comes from: a recorder process, or audio sent by the phone. */
+export interface Recorder {
+	stdout: { on(event: "data", listener: (chunk: Buffer) => void): unknown } | null;
+	on(event: "error", listener: (error: Error) => void): unknown;
+	kill(): unknown;
+}
+
 export interface DictationOptions {
 	key: string;
 	/** OpenRouter key; when set, a Gemini failure switches to the OpenRouter backup. */
@@ -72,8 +79,8 @@ export interface DictationOptions {
 	onNotice?(message: string): void;
 	/** Called once, with an error message when dictation failed. */
 	onEnd(error?: string): void;
-	/** Raw 16-bit mono PCM source; defaults to `pw-record`. Replaceable for tests. */
-	record?: () => ChildProcess;
+	/** Raw 16-bit mono PCM source; defaults to `pw-record`. */
+	record?: () => Recorder;
 	/** Gemini Live endpoint without the key; replaceable for tests. */
 	url?: string;
 	/** OpenRouter realtime endpoint without query parameters; replaceable for tests. */
@@ -111,7 +118,7 @@ export function setupMessage(keyterms: readonly string[]) {
 	};
 }
 
-const pwRecord = () =>
+const pwRecord = (): Recorder =>
 	spawn("pw-record", ["--rate", String(sampleRate), "--channels", "1", "--format", "s16", "--raw", "-"], {
 		stdio: ["ignore", "pipe", "ignore"],
 	});

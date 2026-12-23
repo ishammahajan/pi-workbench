@@ -128,8 +128,21 @@ A phone reads and answers waiting turns on the `/pi` screen of the user's Stuff 
 - **Protocol changes:** the phone's half is `src/lib/pi-link.ts` in the Stuff repository.
   The two must change together.
 
-This first step has typed replies only. Swipe comments and phone dictation come next,
-then live turns and the manager. Notifications wait for an iOS app.
+- **Comments:** a left swipe on a paragraph or list item comments on it, and a longer one
+  dictates the comment. The reply can be dictated too.
+- **Dictation:** the phone records and sends the audio, encrypted, to the hub, which
+  transcribes it with the same Gemini session and OpenRouter backup as the window (C29,
+  C38). The keys stay on the laptop. The hub sends the text back as it changes, and stops
+  after 30 seconds without audio.
+
+- **Alerts (C44):** when a turn ends and waits for a reply, the hub posts to an ntfy topic
+  (`hub/alerts.ts`), and the ntfy app on the phone shows it. The Stuff app is sideloaded
+  with a free Apple ID, which rules out remote push, and iOS wakes background tasks too
+  rarely. The alert says only that Pi is waiting, because ntfy's server and anyone who
+  knows the topic can read it. Tapping it opens `stuff://pi`. `pi-hub alerts` stores a
+  random topic in `~/.local/share/pi-hub/ntfy.json`.
+
+Live turns and the manager come next.
 
 ## Build order
 

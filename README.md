@@ -163,6 +163,10 @@ the phone, run `node hub/pi-hub.ts pair <Stuff address>`, and scan the code. Kee
 code private: it gives control of Pi. `node hub/pi-hub.ts unpair` ends the pairing. The
 code display needs `qrencode`, and the laptop must be awake and online.
 
+To get an alert on the phone when a turn is waiting, install the ntfy app, run
+`node hub/pi-hub.ts alerts`, and subscribe to the topic it shows. Tapping an alert opens
+the Stuff iPhone app. `node hub/pi-hub.ts alerts off` turns alerts off.
+
 ## Replace the global profile when ready
 
 After trying the local profile, close Pi sessions using either profile and run:

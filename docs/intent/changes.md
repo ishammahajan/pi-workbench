@@ -380,6 +380,12 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   app. The first step pairs the phone, lists waiting turns, and sends typed replies. See
   [decision 010](../decisions/010-session-hub.md).
 
+## Version 28: Phone alerts
+
+- **C44, waiting alerts:** The user asked for a phone notification when a Pi session
+  finishes and waits for a response. They chose ntfy, with a random topic and no session
+  content, over web push. See [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

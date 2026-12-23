@@ -132,7 +132,7 @@ const securityHeaders = {
 const maxBody = 1_000_000;
 const maxAnnotations = 500;
 
-function parseReply(value: unknown): ReplyRequest | undefined {
+export function parseReply(value: unknown): ReplyRequest | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const { turnId, annotations, reply, action } = value as Record<string, unknown>;
 	if (typeof turnId !== "string" || typeof reply !== "string") return undefined;
@@ -148,7 +148,7 @@ function parseReply(value: unknown): ReplyRequest | undefined {
 	return { turnId, annotations: checked, reply, action };
 }
 
-function parseDictate(value: unknown): DictateRequest | undefined {
+export function parseDictate(value: unknown): DictateRequest | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const { action, keyterms } = value as Record<string, unknown>;
 	if (action === "stop" || action === "cancel") return { action };

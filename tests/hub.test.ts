@@ -7,8 +7,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { createEventBus, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { WebSocketServer } from "ws";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
+import { alertsFile, createAlerts } from "../hub/alerts.ts";
 import { createRemote, deriveKeys, remoteFile, seal, unseal } from "../hub/remote.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
 
@@ -151,7 +153,7 @@ function post(url: string, route: string, value: unknown) {
 }
 
 /** Run a hub with its files in a temporary folder, and make the fake Pis connect to it. */
-async function startHub(t: TestContext, prepare?: (root: string) => void) {
+async function startHub(t: TestContext, prepare?: (root: string) => void, extraEnv: NodeJS.ProcessEnv = {}) {
 	const root = temporary(t, "pi-hub-");
 	const socketPath = path.join(root, "hub.sock");
 	const record = path.join(root, "url");
@@ -171,6 +173,8 @@ async function startHub(t: TestContext, prepare?: (root: string) => void) {
 	};
 	delete env.NIRI_SOCKET;
 	delete env.GEMINI_API_KEY;
+	delete env.OPENROUTER_API_KEY;
+	Object.assign(env, extraEnv);
 	// ytf is optional; a stub keeps the real one out of the test.
 	fs.writeFileSync(path.join(root, "ytf"), "#!/bin/sh\n", { mode: 0o755 });
 	// A stub keeps the test's session files out of the user's trash.
@@ -280,7 +284,42 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	assert.equal(await hubCommand(socketPath, "terminal"), "", "the terminal key without a session shows a notice");
 });
 
-test("a paired phone lists waiting turns, reads one, and replies through the relay", async (t) => {
+test("a finished turn alerts the phone once, without its content", async (t) => {
+	const alerts: { url?: string; click?: string | string[]; body: string }[] = [];
+	const ntfy = http.createServer((request, response) => {
+		let body = "";
+		request.on("data", (chunk) => (body += chunk));
+		request.on("end", () => {
+			alerts.push({ url: request.url, click: request.headers.click, body });
+			response.end();
+		});
+	});
+	await new Promise<void>((resolve) => ntfy.listen(0, "127.0.0.1", resolve));
+	t.after(() => {
+		ntfy.closeAllConnections();
+		ntfy.close();
+	});
+	const { port } = ntfy.address() as { port: number };
+	let topic = "";
+	const { root, socketPath } = await startHub(t, (root) => {
+		const file = alertsFile(path.join(root, "data", "pi-hub"));
+		topic = new URL(createAlerts(file, `http://127.0.0.1:${port}`)).pathname;
+		assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+	});
+	const { handlers, ctx } = fakePi("session-1", root);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	// Connecting reports a turn that was waiting already, which is not news.
+	await handlers.get("session_start")!({}, ctx);
+	assert.equal(await hubCommand(socketPath, "manager"), "");
+	assert.equal(alerts.length, 0);
+
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	await waitFor(() => alerts[0]);
+	assert.deepEqual(alerts, [{ url: topic, click: "stuff://pi", body: "Pi is waiting for you." }]);
+});
+
+/** Pair a phone with a hub through a fake relay. */
+async function startPhone(t: TestContext, extraEnv?: NodeJS.ProcessEnv) {
 	const received: string[] = [];
 	const tokens = new Set<string | undefined>();
 	let stream: http.ServerResponse | undefined;
@@ -311,7 +350,7 @@ test("a paired phone lists waiting turns, reads one, and replies through the rel
 		const file = remoteFile(path.join(root, "data", "pi-hub"));
 		secret = createRemote(file, `http://127.0.0.1:${port}/ignored`).secret;
 		assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-	});
+	}, extraEnv);
 	const keys = await deriveKeys(secret);
 	const { handlers, sent, ctx } = fakePi("session-1", root);
 	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
@@ -325,6 +364,11 @@ test("a paired phone lists waiting turns, reads one, and replies through the rel
 		push(await seal(keys.toHub, { ...message, id }));
 		return waitFor(async () => (await messages()).find((answer) => answer.request === id));
 	};
+	return { ask, keys, messages, push, received, secret, sent, tokens };
+}
+
+test("a paired phone lists waiting turns, reads one, and replies through the relay", async (t) => {
+	const { ask, keys, messages, push, received, secret, sent, tokens } = await startPhone(t);
 
 	const [listed] = await waitFor(async () => {
 		const list = (await ask({ type: "sync" })).sessions as { id: string; status: string; turnId?: string }[];
@@ -352,4 +396,55 @@ test("a paired phone lists waiting turns, reads one, and replies through the rel
 	assert.deepEqual(sent, ["From the phone."], "a repeated message is delivered once");
 	assert.deepEqual([...tokens], [`Bearer ${keys.token}`]);
 	assert.ok(!received.some((data) => data.includes(secret)));
+});
+
+test("a phone comments on a turn, and dictates with its own microphone", async (t) => {
+	const gemini = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	t.after(() => gemini.close());
+	await new Promise((resolve) => gemini.once("listening", resolve));
+	const heard: Buffer[] = [];
+	let keyterms = "";
+	gemini.on("connection", (socket) => {
+		const content = (serverContent: unknown) => socket.send(JSON.stringify({ serverContent }));
+		socket.on("message", (data) => {
+			const message = JSON.parse(String(data));
+			if (message.setup) {
+				keyterms = JSON.stringify(message.setup);
+				socket.send(JSON.stringify({ setupComplete: {} }));
+			}
+			const audio = message.realtimeInput?.audio;
+			if (audio) {
+				heard.push(Buffer.from(audio.data, "base64"));
+				content({ interimInputTranscription: { text: "um hello" } });
+			}
+			if (message.realtimeInput?.activityEnd) content({ inputTranscription: { text: "Hello." } });
+		});
+	});
+	const { port } = gemini.address() as { port: number };
+	const { ask, keys, messages, push, sent } = await startPhone(t, {
+		GEMINI_API_KEY: "secret",
+		PI_HUB_GEMINI_URL: `ws://127.0.0.1:${port}/ws`,
+	});
+	const dictate = (action: string, extra = {}) => ask({ type: "dictate", action, dictation: "d1", ...extra });
+	const progress = (find: (message: Record<string, unknown>) => boolean) =>
+		waitFor(async () => (await messages()).find((message) => message.type === "dictation" && find(message)));
+
+	assert.equal((await dictate("start", { keyterms: ["dist/config.js"] })).status, 200);
+	const chunks = Array.from({ length: 5 }, (_, index) => Buffer.alloc(3200, index + 1));
+	for (const chunk of chunks) {
+		push(await seal(keys.toHub, { type: "dictate", action: "audio", dictation: "d1", audio: chunk.toString("base64") }));
+	}
+	await progress(({ text, done }) => text === "um hello" && !done);
+	await waitFor(() => (heard.length === chunks.length ? true : undefined));
+	assert.deepEqual(Buffer.concat(heard), Buffer.concat(chunks), "the audio arrives whole and in order");
+	assert.ok(keyterms.includes("dist/config.js"));
+	assert.equal((await dictate("stop")).status, 200);
+	assert.equal((await progress(({ done }) => done === true)).text, "Hello.");
+	assert.equal((await dictate("stop")).status, 404, "it has ended");
+	assert.equal((await dictate("start", { keyterms: ["x".repeat(61)] })).status, 400);
+
+	const annotations = [{ quote: "Answer.", comment: "Hello." }];
+	assert.equal((await ask({ type: "reply", turnId: "a1", reply: "", annotations: [{ quote: 1 }] })).status, 400);
+	assert.equal((await ask({ type: "reply", turnId: "a1", reply: "Thanks.", annotations })).status, 200);
+	assert.deepEqual(sent, ["> Answer.\n\nHello.\n\n---\n\nThanks."]);
 });

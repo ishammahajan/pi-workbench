@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
 import { homedir } from "node:os";
@@ -18,6 +19,8 @@ import {
 	type DictateRequest,
 	type ManagerProject,
 	type PageState,
+	parseDictate,
+	parseReply,
 	type ReplyRequest,
 	type ReplyResult,
 	startServer,
@@ -25,6 +28,7 @@ import {
 } from "../extensions/annotate/server.ts";
 import type { Command, SessionInfo } from "../extensions/annotate/session-info.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
+import { alertsFile, readAlerts, sendAlert } from "./alerts.ts";
 import * as niri from "./niri.ts";
 import { type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
 import { addFolder, devFolders, listProjects, readAddedFolders, scanSessions } from "./sessions.ts";
@@ -170,6 +174,12 @@ function connectRemote() {
 	remote = config && startRemote({ config, onRequest: onPhoneRequest, log });
 }
 
+/** Alert the phone that a turn is waiting, when alerts are on. */
+function alertPhone() {
+	const url = readAlerts(alertsFile(dataDir));
+	if (url) sendAlert(url).catch((error) => log("phone alert failed:", error));
+}
+
 /** Running sessions as the phone lists them: waiting ones first, oldest first. */
 function phoneSessions() {
 	const queue = waiting();
@@ -201,7 +211,7 @@ function updatePhones() {
  * Answer the paired phone. It reads turns by request and has no view of its own here,
  * so it never changes what the hub window shows.
  */
-async function onPhoneRequest(message: Record<string, unknown>): Promise<object> {
+async function onPhoneRequest(message: Record<string, unknown>): Promise<object | undefined> {
 	if (message.type === "sync") return { status: 200, sessions: phoneSessions() };
 	if (message.type === "open" && typeof message.session === "string") {
 		const session = sessions.get(message.session);
@@ -212,16 +222,14 @@ async function onPhoneRequest(message: Record<string, unknown>): Promise<object>
 		);
 		return { status: 200, turn: { id: session.turn.id, blocks } };
 	}
-	if (message.type === "reply" && typeof message.turnId === "string" && typeof message.reply === "string") {
-		const { session, result } = await answerTurn({
-			turnId: message.turnId,
-			reply: message.reply,
-			annotations: [],
-			action: "send",
-		});
+	if (message.type === "reply") {
+		const request = parseReply({ annotations: [], ...message, action: "send" });
+		if (!request) return { status: 400, message: "The reply is not valid." };
+		const { session, result } = await answerTurn(request);
 		if (session && (viewing(session) || view.kind === "manager")) publish();
 		return result;
 	}
+	if (message.type === "dictate") return onPhoneDictate(message);
 	return { status: 400, message: "The hub does not know this request. It may need an update." };
 }
 
@@ -616,6 +624,73 @@ function onDictate(request: DictateRequest): ReplyResult {
 	return { status: 200, message: "Listening." };
 }
 
+/** The phone's dictation. Its audio comes from the phone, so it can run beside the window's. */
+let phoneDictation: { id: string; dictation: Dictation; hear(audio: Buffer): void } | undefined;
+/** The phone sends audio several times a second, so a longer silence means it is gone. */
+const phoneSilenceMs = 30_000;
+
+/** Start, feed, or end the phone's dictation. The text goes back in `dictation` messages. */
+function onPhoneDictate(message: Record<string, unknown>): object | undefined {
+	const id = message.dictation;
+	if (typeof id !== "string") return { status: 400, message: "The dictation has no ID." };
+	const active = phoneDictation?.id === id ? phoneDictation : undefined;
+	if (message.action === "audio") {
+		if (active && typeof message.audio === "string") active.hear(Buffer.from(message.audio, "base64"));
+		else if (!active) void remote?.send({ type: "dictation", dictation: id, done: true, error: "The dictation ended early." });
+		return undefined;
+	}
+	const request = parseDictate(message);
+	if (!request) return { status: 400, message: "The dictation request is not valid." };
+	if (request.action === "stop") active?.dictation.stop();
+	if (request.action === "cancel") active?.dictation.cancel();
+	if (request.action !== "start") return active ? { status: 200 } : { status: 404, message: "The dictation ended early." };
+	const key = readKey(agentDir);
+	if (!key) return { status: 503, message: `Set ${keyName} on the laptop to dictate.` };
+	phoneDictation?.dictation.cancel();
+
+	const audio = new EventEmitter();
+	let text = "";
+	let sending = false;
+	/** Send the newest text. Text that changes during a send goes out once, after it. */
+	async function sendText() {
+		if (sending) return;
+		sending = true;
+		for (let sent = ""; sent !== text && phoneDictation?.id === id; ) {
+			sent = text;
+			await remote?.send({ type: "dictation", dictation: id, text });
+		}
+		sending = false;
+	}
+	const dictation = startDictation({
+		key,
+		backupKey: readKey(agentDir, backupKeyName),
+		keyterms: request.keyterms,
+		record: () => ({ stdout: audio, on: () => {}, kill: () => {} }),
+		// Set by the tests.
+		url: process.env.PI_HUB_GEMINI_URL,
+		onText: (value) => {
+			text = value;
+			void sendText();
+		},
+		onNotice: (notice) => void remote?.send({ type: "dictation", dictation: id, notice }),
+		onEnd: (error) => {
+			clearTimeout(silence);
+			if (phoneDictation?.id === id) phoneDictation = undefined;
+			void remote?.send({ type: "dictation", dictation: id, text, done: true, error });
+		},
+	});
+	const silence = setTimeout(() => dictation.stop(), phoneSilenceMs);
+	phoneDictation = {
+		id,
+		dictation,
+		hear(chunk) {
+			silence.refresh();
+			audio.emit("data", chunk);
+		},
+	};
+	return { status: 200 };
+}
+
 /** Messages from a Pi session's annotate extension. */
 function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound: { session?: Session }) {
 	if (message.type === "hello" && typeof message.sessionId === "string") {
@@ -669,6 +744,7 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 	if (message.type === "turn") {
 		session.live = undefined;
 		updateSession(session, message);
+		if (session.status === "waiting") alertPhone();
 		if (viewing(session) || view.kind === "manager") publish();
 		return;
 	}

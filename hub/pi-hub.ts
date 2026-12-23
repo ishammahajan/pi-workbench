@@ -4,23 +4,45 @@
 // Pair a phone through the Stuff app, or end the pairing:
 //   pi-hub pair [address]    Show the pairing code; the address is needed the first time.
 //   pi-hub unpair
+// Alert the phone through ntfy when a turn is waiting:
+//   pi-hub alerts            Turn alerts on, show the topic, and send a test alert.
+//   pi-hub alerts off
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
+import { alertsFile, createAlerts, readAlerts, sendAlert } from "./alerts.ts";
 import { createRemote, pairingLink, readRemote, remoteFile } from "./remote.ts";
 
 const commands = ["next", "previous", "manager", "toggle", "terminal"];
 const name = process.argv[2] ?? "";
 const pairing = name === "pair" || name === "unpair";
-if (!commands.includes(name) && !pairing) {
-	console.error(`Usage: pi-hub ${commands.join("|")}|pair [address]|unpair`);
+const alerting = name === "alerts" && [undefined, "off"].includes(process.argv[3]);
+if (!commands.includes(name) && !pairing && !alerting) {
+	console.error(`Usage: pi-hub ${commands.join("|")}|pair [address]|unpair|alerts [off]`);
 	process.exit(2);
+}
+const dataDir = path.join(process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"), "pi-hub");
+
+// The hub reads the file at each alert, so it needs no message.
+if (alerting) {
+	const file = alertsFile(dataDir);
+	if (process.argv[3] === "off") {
+		fs.rmSync(file, { force: true });
+		console.log("Phone alerts are off. Unsubscribe from the topic in the ntfy app too.");
+	} else {
+		const url = readAlerts(file) ?? createAlerts(file);
+		console.log("In the ntfy app on the phone, subscribe to this topic. Keep it private.\n");
+		console.log(`${url.slice(url.lastIndexOf("/") + 1)}\n`);
+		await sendAlert(url);
+		console.log("Sent a test alert. Run this again to send another.");
+	}
+	process.exit();
 }
 
 if (pairing) {
-	const file = remoteFile(path.join(process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"), "pi-hub"));
+	const file = remoteFile(dataDir);
 	if (name === "unpair") {
 		fs.rmSync(file, { force: true });
 		console.log("Unpaired. The phone can no longer reach this hub.");

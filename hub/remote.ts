@@ -85,16 +85,16 @@ export async function unseal(key: CryptoKey, data: string): Promise<Record<strin
 }
 
 export interface Remote {
-	/** Send a message to every connected phone; the relay drops it when there is none. */
-	send(message: object): void;
+	/** Send a message to every connected phone; the relay drops it when there is none. Resolves once sent or failed. */
+	send(message: object): Promise<void>;
 	close(): void;
 }
 
 /** Stay connected to the relay and answer the phone's requests until closed. */
 export function startRemote(options: {
 	config: RemoteConfig;
-	/** Answer one request from the phone; the answer goes back under the request's ID. */
-	onRequest(message: Record<string, unknown>): Promise<object> | object;
+	/** Answer one request from the phone; the answer goes back under the request's ID, if there is one. */
+	onRequest(message: Record<string, unknown>): Promise<object | undefined> | object | undefined;
 	log(...values: unknown[]): void;
 }): Remote {
 	const { config, log } = options;
@@ -104,7 +104,9 @@ export function startRemote(options: {
 	/** IDs of recent requests, so a request the relay repeats runs once. */
 	const seen = new Map<string, number>();
 	// One message at a time, so an older session list never arrives after a newer one.
-	let queue: Promise<unknown> = Promise.resolve();
+	let queue: Promise<void> = Promise.resolve();
+	// Decrypted one at a time, so audio from the phone stays in order.
+	let opening: Promise<unknown> = Promise.resolve();
 
 	function send(message: object) {
 		queue = queue.then(async () => {
@@ -123,12 +125,15 @@ export function startRemote(options: {
 				if (!closing.signal.aborted) log("remote send failed:", error instanceof Error ? error.message : error);
 			}
 		});
+		return queue;
 	}
 
 	async function receive(data: string) {
 		let message: Record<string, unknown>;
 		try {
-			message = await unseal((await keys).toHub, data);
+			const opened = opening.then(async () => unseal((await keys).toHub, data));
+			opening = opened.catch(() => {});
+			message = await opened;
 		} catch {
 			return log("remote message refused: wrong key");
 		}
@@ -140,13 +145,13 @@ export function startRemote(options: {
 		if (seen.has(id)) return log("remote message refused: repeated");
 		// A message stamped in the future stays valid for up to twice the limit.
 		seen.set(id, now + 2 * maxAgeMs);
-		let answer: object;
+		let answer: object | undefined;
 		try {
 			answer = await options.onRequest(message);
 		} catch (error) {
 			answer = { status: 500, message: error instanceof Error ? error.message : "The hub failed." };
 		}
-		send({ type: "result", request: id, ...answer });
+		if (answer) void send({ type: "result", request: id, ...answer });
 	}
 
 	/** Read the relay's event stream until it ends. Returns the response status. */
