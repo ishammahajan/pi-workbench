@@ -161,7 +161,8 @@ with one shared window opened by hotkey and adds a project and session manager, 
 can stop (C34) and delete sessions; a block's microphone button starts a dictated comment (C33); the
 hub window shows a working session's turn live, with thinking expanded and each tool's
 input and output fields chosen per tool (C37); a paired phone can read and answer waiting
-turns through the Stuff app, with swipe comments and dictation (C43), and ntfy can
+turns through the Stuff app, with swipe comments and dictation (C43), follow live turns
+and manage sessions there (C45), and ntfy can
 alert the phone when a turn is waiting (C44); see
 [decision 010](../decisions/010-session-hub.md). It ships in this
 repository and is copied into the profile's `extensions/` directory. Live acceptance

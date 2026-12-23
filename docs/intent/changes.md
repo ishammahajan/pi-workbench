@@ -386,6 +386,14 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   finishes and waits for a response. They chose ntfy, with a random topic and no session
   content, over web push. See [decision 010](../decisions/010-session-hub.md).
 
+## Version 29: The rest of the hub window on the phone
+
+- **C45, live turns and sessions on the phone:** The user approved the last step of phone
+  access: live turns, the session manager, tool fields, the session bar, and the command
+  menu. They also asked whether the two repositories divide the work by ownership. Pi
+  Workbench owns everything about Pi, and Stuff only shows it. See
+  [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

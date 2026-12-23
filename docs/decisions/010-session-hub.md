@@ -108,9 +108,9 @@ sends `next`, `manager`, or `toggle` back. A Python helper was chosen because No
 no tray library in this repository and the DMS shell already hosts
 StatusNotifierItems. The hub restarts the helper if it fails.
 
-### Phone access (C43)
+### Phone access (C43, C45)
 
-A phone reads and answers waiting turns on the `/pi` screen of the user's Stuff app.
+A phone follows and answers sessions on the `/pi` screen of the user's Stuff app.
 
 - **Connection:** the hub connects out to Stuff (`hub/remote.ts`), which relays messages
   between it and the phone. Nothing on the laptop listens on the network.
@@ -123,11 +123,20 @@ A phone reads and answers waiting turns on the `/pi` screen of the user's Stuff 
 - **Remaining risk:** whoever can deploy Stuff can serve a page that misuses the key. The
   user accepted this by choosing Stuff over Tailscale, which would have needed an app on
   the phone.
-- **View:** the phone asks for turns by session and never changes the hub window's view.
-  Of each tool call it gets only the name and whether it failed.
+- **Ownership:** this repository owns everything about Pi: sessions, turns, projects,
+  commands, context sizes, tool fields, and transcription. Stuff owns the screens, the
+  gestures, the microphone, sign-in, and the relay.
+- **View:** the phone watches a session of its own choice (`hub/watches.ts`) and never
+  changes the hub window's view. The hub sends only changed blocks, at most every 250 ms,
+  in numbered updates, so the phone notices a lost one and starts over. A watch ends when
+  the phone doesn't renew it for 90 seconds.
+- **Tool fields:** the choice is shared with the window (C37). The phone gets the names of
+  all fields, but values only of the chosen ones.
+- **Sessions:** the phone can start, resume, stop, and delete sessions and add folders,
+  with the same rules as the window. It gets the 8 newest sessions of each project.
 - **Protocol changes:** the phone's half is `src/lib/pi-link.ts` in the Stuff repository.
-  The two must change together.
-
+  The two must change together, and each change raises `protocolVersion` in both. The
+  phone compares the numbers and names the half to update.
 - **Comments:** a left swipe on a paragraph or list item comments on it, and a longer one
   dictates the comment. The reply can be dictated too.
 - **Dictation:** the phone records and sends the audio, encrypted, to the hub, which
@@ -141,8 +150,6 @@ A phone reads and answers waiting turns on the `/pi` screen of the user's Stuff 
   rarely. The alert says only that Pi is waiting, because ntfy's server and anyone who
   knows the topic can read it. Tapping it opens `stuff://pi`. `pi-hub alerts` stores a
   random topic in `~/.local/share/pi-hub/ntfy.json`.
-
-Live turns and the manager come next.
 
 ## Build order
 

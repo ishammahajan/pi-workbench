@@ -11,7 +11,7 @@ import { WebSocketServer } from "ws";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
 import { alertsFile, createAlerts } from "../hub/alerts.ts";
-import { createRemote, deriveKeys, remoteFile, seal, unseal } from "../hub/remote.ts";
+import { createRemote, deriveKeys, protocolVersion, remoteFile, seal, unseal } from "../hub/remote.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
 
 const hubMain = fileURLToPath(new URL("../hub/main.ts", import.meta.url));
@@ -346,10 +346,12 @@ async function startPhone(t: TestContext, extraEnv?: NodeJS.ProcessEnv) {
 	});
 	const { port } = relay.address() as { port: number };
 	let secret = "";
-	const { root } = await startHub(t, (root) => {
+	const { root, socketPath, record } = await startHub(t, (root) => {
 		const file = remoteFile(path.join(root, "data", "pi-hub"));
 		secret = createRemote(file, `http://127.0.0.1:${port}/ignored`).secret;
 		assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+		// Sessions the hub starts stay fake.
+		fs.writeFileSync(path.join(root, "tmux"), "#!/bin/sh\n", { mode: 0o755 });
 	}, extraEnv);
 	const keys = await deriveKeys(secret);
 	const { handlers, sent, ctx } = fakePi("session-1", root);
@@ -364,22 +366,26 @@ async function startPhone(t: TestContext, extraEnv?: NodeJS.ProcessEnv) {
 		push(await seal(keys.toHub, { ...message, id }));
 		return waitFor(async () => (await messages()).find((answer) => answer.request === id));
 	};
-	return { ask, keys, messages, push, received, secret, sent, tokens };
+	/** The next update of a watch that fits. */
+	const update = (watch: string, fits: (message: Record<string, unknown>) => boolean) =>
+		waitFor(async () => (await messages()).find((message) => message.type === "state" && message.watch === watch && fits(message)));
+	return { ask, ctx, handlers, keys, messages, push, received, record, root, secret, sent, socketPath, tokens, update };
 }
 
 test("a paired phone lists waiting turns, reads one, and replies through the relay", async (t) => {
-	const { ask, keys, messages, push, received, secret, sent, tokens } = await startPhone(t);
+	const { ask, keys, messages, push, received, secret, sent, tokens, update } = await startPhone(t);
 
 	const [listed] = await waitFor(async () => {
 		const list = (await ask({ type: "sync" })).sessions as { id: string; status: string; turnId?: string }[];
 		return list[0]?.status === "waiting" ? list : undefined;
 	});
 	assert.deepEqual([listed.id, listed.turnId], ["session-1", "a1"]);
-	assert.deepEqual((await ask({ type: "open", session: "session-1" })).turn, {
-		id: "a1",
-		blocks: [{ kind: "text", text: "Answer." }],
-	});
-	assert.equal((await ask({ type: "open", session: "unknown" })).status, 404);
+	assert.equal((await ask({ type: "watch", watch: "w1", session: "session-1" })).status, 200);
+	const shown = await update("w1", ({ n }) => n === 1);
+	assert.deepEqual([shown.state, shown.open, shown.turn, shown.length], ["turn", "a1", "a1", 1]);
+	assert.deepEqual(shown.blocks, [{ index: 0, block: { kind: "text", text: "Answer." } }]);
+	assert.deepEqual(shown.commands, [{ name: "skill:review-work" }]);
+	assert.equal((await ask({ type: "watch", watch: "w2", session: "unknown" })).status, 404);
 
 	// Refused: a message made with another key, and one that is too old.
 	const other = await deriveKeys(Buffer.alloc(32).toString("base64url"));
@@ -396,6 +402,65 @@ test("a paired phone lists waiting turns, reads one, and replies through the rel
 	assert.deepEqual(sent, ["From the phone."], "a repeated message is delivered once");
 	assert.deepEqual([...tokens], [`Bearer ${keys.token}`]);
 	assert.ok(!received.some((data) => data.includes(secret)));
+});
+
+test("a phone follows a turn live, and manages sessions without changing the hub window", async (t) => {
+	const { ask, ctx, handlers, record, root, socketPath, sent, update } = await startPhone(t);
+	assert.equal((await ask({ type: "sync" })).version, protocolVersion);
+	await hubCommand(socketPath, "manager");
+	const url = await waitFor(() => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") : undefined));
+	const page = latestState(url);
+	t.after(() => page.close());
+	await waitFor(() => page.states.at(-1));
+
+	await ask({ type: "watch", watch: "w1", session: "session-1" });
+	await handlers.get("agent_start")!({}, ctx);
+	assert.equal((await update("w1", ({ state }) => state === "working")).open, undefined, "a working session takes no reply");
+	const command = { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } };
+	handlers.get("message_update")!({ message: { role: "assistant", content: [command] } }, ctx);
+	handlers.get("tool_execution_start")!({ toolCallId: "c1" }, ctx);
+	type Change = { index: number; block: { kind: string; input?: Record<string, string | null>; running?: boolean } };
+	const tool = (value: string | null) => (message: Record<string, unknown>) =>
+		(message.blocks as Change[]).some(({ block }) => block.input?.command === value && block.running === true);
+	await update("w1", tool(null));
+	assert.equal((await ask({ type: "field", tool: "bash", side: "input", field: "command", shown: true })).status, 200);
+	const chosen = await update("w1", tool("ls"));
+	assert.equal((chosen.blocks as Change[]).length, 1, "only the changed block is sent");
+	assert.equal(chosen.info, undefined);
+	assert.equal((await ask({ type: "field", tool: "bash", side: "input", field: "timeout", shown: true })).status, 200);
+	assert.equal((await ask({ type: "field", tool: "bash", side: "input", field: "timeout", shown: false })).status, 200);
+	const kept = JSON.parse(await (await fetch(new URL("fields", url))).text());
+	assert.deepEqual(kept.bash.input, ["command"], "the other choice is kept");
+	assert.equal((await ask({ type: "field", tool: "bash", side: "sideways", field: "command", shown: true })).status, 400);
+
+	assert.deepEqual((({ status, n }) => [status, n])(await ask({ type: "renew", watch: "w1" })), [200, chosen.n]);
+	assert.equal((await ask({ type: "renew", watch: "unknown" })).status, 404);
+
+	type Project = { path: string; sessions: { id: string; status: string }[] };
+	const statuses = async () => {
+		const projects = (await ask({ type: "projects" })).projects as Project[];
+		const sessions = projects.find((project) => project.path === root)?.sessions ?? [];
+		return Object.fromEntries(sessions.map(({ id, status }) => [id, status]));
+	};
+	assert.deepEqual(await statuses(), { "session-1": "working", "stored-1": "stopped" });
+	assert.equal((await ask({ type: "action", action: "open", session: "stored-1" })).session, "stored-1");
+	assert.equal((await statuses())["stored-1"], "working");
+
+	const { session } = await ask({ type: "action", action: "new", folder: root });
+	await ask({ type: "watch", watch: "w2", session });
+	const compose = await update("w2", ({ state }) => state === "compose");
+	assert.equal(compose.open, `new-${session}`);
+	assert.equal((await ask({ type: "reply", turnId: compose.open, reply: "Start here." })).status, 200);
+	assert.equal((await update("w2", ({ state }) => state === "working")).open, undefined);
+	assert.deepEqual(sent, [], "it went to the new session");
+
+	assert.equal((await ask({ type: "action", action: "stop", session })).status, 200);
+	await update("w2", ({ state }) => state === "gone");
+	assert.equal((await ask({ type: "action", action: "delete", session: "stored-1" })).status, 200);
+	assert.deepEqual(await statuses(), { "session-1": "working" });
+	assert.equal((await ask({ type: "action", action: "delete", session: "session-1" })).status, 409);
+	assert.equal((await ask({ type: "action", action: "manager" })).status, 400);
+	assert.deepEqual([...new Set(page.states.flatMap(({ state }) => state ?? []))], ["manager"], "the hub window keeps its own view");
 });
 
 test("a phone comments on a turn, and dictates with its own microphone", async (t) => {

@@ -16,6 +16,13 @@ export interface RemoteConfig {
 	secret: string;
 }
 
+/**
+ * Raised with every change that the other half must know about. The phone's half has the
+ * same number and compares them on connecting, so an outdated half is named instead of
+ * quietly ignoring what it does not know.
+ */
+export const protocolVersion = 2;
+
 /** Messages older than this, or this far in the future, are refused. */
 const maxAgeMs = 5 * 60_000;
 /** The relay writes at least every 25 s, so a longer silence means a dead connection. */

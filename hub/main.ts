@@ -30,8 +30,9 @@ import type { Command, SessionInfo } from "../extensions/annotate/session-info.t
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import { alertsFile, readAlerts, sendAlert } from "./alerts.ts";
 import * as niri from "./niri.ts";
-import { type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
+import { protocolVersion, type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
 import { addFolder, devFolders, listProjects, readAddedFolders, scanSessions } from "./sessions.ts";
+import { createWatches, type SessionView } from "./watches.ts";
 
 const hubDir = path.dirname(fileURLToPath(import.meta.url));
 const pageRoot = path.join(hubDir, "..", "extensions", "annotate");
@@ -146,14 +147,20 @@ function pageState(): PageState {
 	if (view.kind === "manager") return { ...window, state: "manager", title: "Pi hub · Sessions", projects: projects() };
 	const session = sessions.get(view.id);
 	if (!session) return { ...window, state: "idle", title: "Pi hub" };
-	const details = session.info ?? { id: session.id, name: session.name, cwd: session.cwd };
-	const base = { ...window, session: details, commands: session.commands };
-	const title = `Pi hub · ${displayName(session)}`;
-	if (session.compose) return { ...base, state: "compose", title, id: session.compose };
-	if (session.status === "waiting" && session.turn) return { ...base, state: "turn", title, turn: session.turn };
-	if (session.status === "working" || session.status === "starting") return { ...base, state: "working", title, turn: session.live };
-	if (session.turn) return { ...base, state: "turn", title, turn: session.turn };
-	return { ...base, state: "idle", title };
+	const base = { ...window, session: sessionInfo(session), commands: session.commands };
+	return { ...base, title: `Pi hub · ${displayName(session)}`, ...sessionState(session) };
+}
+
+function sessionInfo(session: Session): SessionInfo {
+	return session.info ?? { id: session.id, name: session.name, cwd: session.cwd };
+}
+
+/** What the hub window and the phone show of a session. */
+function sessionState(session: Session) {
+	if (session.compose) return { state: "compose" as const, id: session.compose };
+	if (session.status === "working" || session.status === "starting") return { state: "working" as const, turn: session.live };
+	if (session.turn) return { state: "turn" as const, turn: session.turn };
+	return { state: "idle" as const };
 }
 
 function publish() {
@@ -174,11 +181,34 @@ function connectRemote() {
 	remote = config && startRemote({ config, onRequest: onPhoneRequest, log });
 }
 
+/** Sessions open on the phone, kept up to date there. */
+const watches = createWatches({
+	view: phoneView,
+	fields: () => page.fields(),
+	send: async (message) => remote?.send(message),
+});
+
+function phoneView(id: string): SessionView | undefined {
+	const session = sessions.get(id);
+	if (!session) return undefined;
+	const shown = sessionState(session);
+	return {
+		state: shown.state,
+		open: session.open,
+		turn: "turn" in shown ? shown.turn : undefined,
+		info: sessionInfo(session),
+		commands: session.commands ?? [],
+	};
+}
+
 /** Alert the phone that a turn is waiting, when alerts are on. */
 function alertPhone() {
 	const url = readAlerts(alertsFile(dataDir));
 	if (url) sendAlert(url).catch((error) => log("phone alert failed:", error));
 }
+
+/** Newest sessions listed for each project, as many as the hub window shows. */
+const phoneProjectSessions = 8;
 
 /** Running sessions as the phone lists them: waiting ones first, oldest first. */
 function phoneSessions() {
@@ -194,8 +224,9 @@ function phoneSessions() {
 	}));
 }
 
-/** Send the phone the session list when it changed, once per burst of changes. */
+/** Send the phone the open session and the session list when they changed, once per burst of changes. */
 function updatePhones() {
+	void watches.changed();
 	if (!remote || phoneTimer) return;
 	phoneTimer = setTimeout(() => {
 		phoneTimer = undefined;
@@ -208,20 +239,33 @@ function updatePhones() {
 }
 
 /**
- * Answer the paired phone. It reads turns by request and has no view of its own here,
- * so it never changes what the hub window shows.
+ * Answer the paired phone. It watches sessions of its own choice, so it never changes
+ * which one the hub window shows.
  */
 async function onPhoneRequest(message: Record<string, unknown>): Promise<object | undefined> {
-	if (message.type === "sync") return { status: 200, sessions: phoneSessions() };
-	if (message.type === "open" && typeof message.session === "string") {
-		const session = sessions.get(message.session);
-		if (!session?.turn || session.status !== "waiting") return { status: 404, message: "This turn is no longer waiting." };
-		// Tool input and output can be large, so the phone gets only which tools ran.
-		const blocks = session.turn.blocks.map((block) =>
-			block.kind === "tool" ? { kind: block.kind, name: block.name, isError: block.isError } : block,
-		);
-		return { status: 200, turn: { id: session.turn.id, blocks } };
+	if (message.type === "sync") return { status: 200, version: protocolVersion, sessions: phoneSessions() };
+	if (message.type === "watch" && typeof message.watch === "string" && typeof message.session === "string") {
+		if (!sessions.has(message.session)) return { status: 404, message: "This session is not running." };
+		watches.start(message.watch, message.session);
+		return { status: 200 };
 	}
+	if (message.type === "renew" && typeof message.watch === "string") {
+		const n = watches.renew(message.watch);
+		return { status: n === undefined ? 404 : 200, n };
+	}
+	if (message.type === "unwatch" && typeof message.watch === "string") {
+		watches.stop(message.watch);
+		return undefined;
+	}
+	if (message.type === "projects")
+		return {
+			status: 200,
+			projects: projects().map((project) => ({ ...project, sessions: project.sessions.slice(0, phoneProjectSessions) })),
+		};
+	// The message's own ID is in `id`, so the phone names the session in `session`.
+	if (message.type === "action" && message.action !== "manager")
+		return (await onAction({ ...message, id: message.session }, false)) ?? { status: 400, message: "The action is not valid." };
+	if (message.type === "field") return onPhoneField(message) ?? { status: 400, message: "The field choice is not valid." };
 	if (message.type === "reply") {
 		const request = parseReply({ annotations: [], ...message, action: "send" });
 		if (!request) return { status: 400, message: "The reply is not valid." };
@@ -230,7 +274,16 @@ async function onPhoneRequest(message: Record<string, unknown>): Promise<object 
 		return result;
 	}
 	if (message.type === "dictate") return onPhoneDictate(message);
-	return { status: 400, message: "The hub does not know this request. It may need an update." };
+	return { status: 400, message: "The hub does not know this request. Reload Stuff, or update the hub." };
+}
+
+/** Show or hide one tool field. The phone may not know every chosen field, so it names only this one. */
+function onPhoneField({ tool, side, field, shown }: Record<string, unknown>): ReplyResult | undefined {
+	if (typeof tool !== "string" || (side !== "input" && side !== "output") || typeof field !== "string") return undefined;
+	const all = page.fields();
+	const chosen = Object.hasOwn(all, tool) ? (all[tool][side] ?? []) : [];
+	const others = chosen.filter((name) => name !== field);
+	return page.setFields({ tool, side, fields: shown === true ? [...others, field] : others });
 }
 
 let tray: ChildProcess | undefined;
@@ -430,30 +483,27 @@ async function startPi(cwd: string, id: string, file?: string) {
 	await tmux("new-session", "-d", "-s", id, "-c", cwd, "-x", "200", "-y", "50", "--", ...command);
 }
 
-async function newSession(folder: string) {
+/** An action's result, with the session it started or found. */
+type Opened = ReplyResult & { session?: string };
+
+async function newSession(folder: string): Promise<Opened> {
 	if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return { status: 400, message: "No such folder." };
 	const id = randomUUID();
 	const session: Session = { id, cwd: folder, status: "starting", tmux: true, compose: `new-${id}` };
 	session.open = session.compose;
 	sessions.set(id, session);
 	await startPi(folder, id);
-	await showSession(session);
-	return { status: 200, message: "Started." };
+	return { status: 200, message: "Started.", session: id };
 }
 
-async function openSession(id: string) {
-	const live = sessions.get(id);
-	if (live) {
-		await showSession(live);
-		return { status: 200, message: "" };
-	}
+async function openSession(id: string): Promise<Opened> {
+	if (sessions.has(id)) return { status: 200, message: "", session: id };
 	const stored = scanSessions(sessionDir).find((session) => session.id === id);
 	if (!stored) return { status: 404, message: "No such session." };
 	const session: Session = { id, cwd: stored.cwd, name: stored.name, status: "starting", tmux: true };
 	sessions.set(id, session);
 	await startPi(stored.cwd, id, stored.path);
-	await showSession(session);
-	return { status: 200, message: "Resumed." };
+	return { status: 200, message: "Resumed.", session: id };
 }
 
 /** Move a session file to the trash with the `trash` command, as Pi's `/resume` does, or remove it. */
@@ -514,11 +564,23 @@ async function waitFor(done: () => boolean, timeout: number) {
 	while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-async function onAction(value: unknown): Promise<ReplyResult | undefined> {
+/** Run a manager action. `show` brings a session it opens to the hub window; the phone's actions don't. */
+async function onAction(value: unknown, show = true): Promise<Opened | undefined> {
 	if (!value || typeof value !== "object") return undefined;
 	const { action, folder, id } = value as Record<string, unknown>;
-	if (action === "new" && typeof folder === "string" && path.isAbsolute(folder)) return newSession(folder);
-	if (action === "open" && typeof id === "string") return openSession(id);
+	const opening =
+		action === "new" && typeof folder === "string" && path.isAbsolute(folder)
+			? newSession(folder)
+			: action === "open" && typeof id === "string"
+				? openSession(id)
+				: undefined;
+	if (opening) {
+		const result = await opening;
+		const session = result.session && sessions.get(result.session);
+		if (session && show) await showSession(session);
+		else if (session) publish();
+		return result;
+	}
 	if (action === "delete" && typeof id === "string") return deleteSession(id);
 	if (action === "stop" && typeof id === "string") return stopSession(id);
 	if (action === "add" && typeof folder === "string") {
@@ -724,6 +786,7 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 	if (message.type === "progress" && message.turn && typeof message.turn === "object") {
 		session.live = message.turn as Turn;
 		if (message.info && typeof message.info === "object") session.info = message.info as SessionInfo;
+		void watches.changed();
 		if (viewing(session) && session.status === "working") publish();
 		return;
 	}
@@ -753,6 +816,7 @@ function onPiMessage(socket: net.Socket, message: Record<string, unknown>, bound
 		if (typeof message.compose === "string") {
 			session.compose = message.compose;
 			session.open = message.compose;
+			updatePhones();
 		}
 		showSession(session).catch((error) => log("show failed:", error));
 	}
@@ -806,7 +870,8 @@ async function main() {
 		fieldsFile: toolFieldsFile(),
 		onReply,
 		onDictate,
-		onAction,
+		onAction: (value) => onAction(value),
+		onFields: () => void watches.changed(),
 		onDisconnect: cancelDictation,
 	});
 	// Windows of an earlier hub point to a closed port.

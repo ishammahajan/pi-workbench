@@ -111,6 +111,10 @@ export interface AnnotateServer {
 	emit(event: string, data: unknown): void;
 	/** Number of connected pages. */
 	clients(): number;
+	/** The chosen tool fields. */
+	fields(): ToolFields;
+	/** Change one tool's chosen fields, as the page does. Undefined when the change is not valid. */
+	setFields(value: unknown): ReplyResult | undefined;
 	close(): Promise<void>;
 }
 
@@ -170,6 +174,8 @@ export async function startServer(options: {
 	onDictate?(request: DictateRequest): ReplyResult;
 	/** Manager actions posted to `action`; only the session hub handles them. */
 	onAction?(value: unknown): Promise<ReplyResult | undefined> | ReplyResult | undefined;
+	/** Called when the chosen tool fields change. */
+	onFields?(): void;
 	/** Called when the last connected page disconnects. */
 	onDisconnect?(): void;
 	/** Text before the random token in the URL path. It becomes part of Chrome's app ID. */
@@ -194,6 +200,26 @@ export async function startServer(options: {
 		response.end(body);
 	}
 
+	const fields = () => readToolFields(options.fieldsFile, memoryFields);
+
+	function setFields(value: unknown): ReplyResult | undefined {
+		const parsed = parseFields(value);
+		if (!parsed) return undefined;
+		const all = fields();
+		const previous = all[parsed.tool];
+		all[parsed.tool] = {
+			input: previous?.input ?? [],
+			output: previous?.output ?? [],
+			[parsed.side]: parsed.fields,
+		};
+		if (options.fieldsFile) writeToolFields(options.fieldsFile, all);
+		else memoryFields = all;
+		const message = `event: fields\ndata: ${JSON.stringify(all)}\n\n`;
+		for (const stream of streams) stream.write(message);
+		options.onFields?.();
+		return { status: 200, message: "" };
+	}
+
 	const server = http.createServer((request, response) => {
 		if (request.headers.host !== origin.slice("http://".length)) return send(response, 421, "Wrong host");
 		const url = new URL(request.url ?? "/", origin);
@@ -216,7 +242,7 @@ export async function startServer(options: {
 			return;
 		}
 		if (request.method === "GET" && route === "fields")
-			return send(response, 200, JSON.stringify(readToolFields(options.fieldsFile, memoryFields)), "application/json");
+			return send(response, 200, JSON.stringify(fields()), "application/json");
 		if (request.method === "GET" && content.has(route)) {
 			const file = content.get(route)!;
 			return send(response, 200, file.body, file.type);
@@ -232,22 +258,7 @@ export async function startServer(options: {
 				return options.onDictate?.(parsed) ?? { status: 501, message: "Dictation is unavailable." };
 			},
 			action: (value) => options.onAction?.(value) ?? { status: 404, message: "Not found" },
-			fields: (value) => {
-				const parsed = parseFields(value);
-				if (!parsed) return undefined;
-				const all = readToolFields(options.fieldsFile, memoryFields);
-				const previous = all[parsed.tool];
-				all[parsed.tool] = {
-					input: previous?.input ?? [],
-					output: previous?.output ?? [],
-					[parsed.side]: parsed.fields,
-				};
-				if (options.fieldsFile) writeToolFields(options.fieldsFile, all);
-				else memoryFields = all;
-				const message = `event: fields\ndata: ${JSON.stringify(all)}\n\n`;
-				for (const stream of streams) stream.write(message);
-				return { status: 200, message: "" };
-			},
+			fields: setFields,
 		};
 		const handler = request.method === "POST" ? handlers[route] : undefined;
 		if (handler) {
@@ -306,6 +317,8 @@ export async function startServer(options: {
 			for (const stream of streams) stream.write(message);
 		},
 		clients: () => streams.size,
+		fields,
+		setFields,
 		async close() {
 			clearInterval(keepAlive);
 			for (const stream of streams) stream.end();
