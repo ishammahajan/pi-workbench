@@ -108,6 +108,29 @@ sends `next`, `manager`, or `toggle` back. A Python helper was chosen because No
 no tray library in this repository and the DMS shell already hosts
 StatusNotifierItems. The hub restarts the helper if it fails.
 
+### Phone access (C43)
+
+A phone reads and answers waiting turns on the `/pi` screen of the user's Stuff app.
+
+- **Connection:** the hub connects out to Stuff (`hub/remote.ts`), which relays messages
+  between it and the phone. Nothing on the laptop listens on the network.
+- **Pairing:** `pi-hub pair <address>` stores a random secret in
+  `~/.local/share/pi-hub/remote.json` and shows it as a QR code. The secret is in the
+  link's `#` part, which browsers don't send to the server.
+- **Encryption:** both sides derive an AES-256-GCM key per direction from the secret, so
+  Stuff can't read or forge messages. The hub refuses a message that is repeated or more
+  than 5 minutes old. A separate derived token identifies the hub to Stuff.
+- **Remaining risk:** whoever can deploy Stuff can serve a page that misuses the key. The
+  user accepted this by choosing Stuff over Tailscale, which would have needed an app on
+  the phone.
+- **View:** the phone asks for turns by session and never changes the hub window's view.
+  Of each tool call it gets only the name and whether it failed.
+- **Protocol changes:** the phone's half is `src/lib/pi-link.ts` in the Stuff repository.
+  The two must change together.
+
+This first step has typed replies only. Swipe comments and phone dictation come next,
+then live turns and the manager. Notifications wait for an iOS app.
+
 ## Build order
 
 1. Hub with annotate: move the server and window into the hub, add the queue and

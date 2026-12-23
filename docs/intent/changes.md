@@ -372,6 +372,14 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
 - **C42, context limit:** The user asked for the bar to measure against the limit at
   which CLM asks to compact the session, instead of the model's context window.
 
+## Version 27: Phone access
+
+- **C43, Pi on the phone:** The user asked to use the annotate features from their phone,
+  with a swipe on a block to comment and a long swipe to dictate. They chose a connection
+  through their Stuff app over Tailscale, and left turn notifications for a later iOS
+  app. The first step pairs the phone, lists waiting turns, and sends typed replies. See
+  [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

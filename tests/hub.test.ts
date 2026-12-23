@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { createEventBus, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
+import { createRemote, deriveKeys, remoteFile, seal, unseal } from "../hub/remote.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
 
 const hubMain = fileURLToPath(new URL("../hub/main.ts", import.meta.url));
@@ -149,7 +150,8 @@ function post(url: string, route: string, value: unknown) {
 	});
 }
 
-test("the hub queues a finished turn, shows it on the next key, and delivers the reply", async (t) => {
+/** Run a hub with its files in a temporary folder, and make the fake Pis connect to it. */
+async function startHub(t: TestContext, prepare?: (root: string) => void) {
 	const root = temporary(t, "pi-hub-");
 	const socketPath = path.join(root, "hub.sock");
 	const record = path.join(root, "url");
@@ -174,6 +176,7 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	// A stub keeps the test's session files out of the user's trash.
 	fs.writeFileSync(path.join(root, "trash"), '#!/bin/sh\n[ "$1" = -- ] && shift\nrm -f -- "$@"\n', { mode: 0o755 });
 	writeSession(path.join(root, "agent", "sessions"), root, "stored-1", []);
+	prepare?.(root);
 	const hub: ChildProcess = spawn(process.execPath, [hubMain], { env, stdio: "ignore" });
 	t.after(() => hub.kill());
 	await waitFor(() => (fs.existsSync(socketPath) ? true : undefined));
@@ -184,6 +187,11 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 		if (previous === undefined) delete process.env.PI_HUB_SOCKET;
 		else process.env.PI_HUB_SOCKET = previous;
 	});
+	return { root, socketPath, record };
+}
+
+test("the hub queues a finished turn, shows it on the next key, and delivers the reply", async (t) => {
+	const { root, socketPath, record } = await startHub(t);
 	const { handlers, sent, ctx, shutdowns } = fakePi("session-1", root);
 	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
 	// A resumed session reports its last turn when it connects, without a new turn end.
@@ -270,4 +278,78 @@ test("the hub queues a finished turn, shows it on the next key, and delivers the
 	const empty = await waitFor(() => stream.states.find((state) => state.notice === "No turns are waiting for a reply."));
 	assert.ok(empty, "the stopped session is not in the queue");
 	assert.equal(await hubCommand(socketPath, "terminal"), "", "the terminal key without a session shows a notice");
+});
+
+test("a paired phone lists waiting turns, reads one, and replies through the relay", async (t) => {
+	const received: string[] = [];
+	const tokens = new Set<string | undefined>();
+	let stream: http.ServerResponse | undefined;
+	const relay = http.createServer((request, response) => {
+		tokens.add(request.headers.authorization);
+		if (request.method === "GET") {
+			response.writeHead(200, { "Content-Type": "text/event-stream" });
+			response.write(":\n\n");
+			stream = response;
+			return;
+		}
+		let body = "";
+		request.setEncoding("utf8");
+		request.on("data", (chunk) => (body += chunk));
+		request.on("end", () => {
+			received.push(JSON.parse(body).data);
+			response.writeHead(204).end();
+		});
+	});
+	await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+	t.after(() => {
+		relay.closeAllConnections();
+		relay.close();
+	});
+	const { port } = relay.address() as { port: number };
+	let secret = "";
+	const { root } = await startHub(t, (root) => {
+		const file = remoteFile(path.join(root, "data", "pi-hub"));
+		secret = createRemote(file, `http://127.0.0.1:${port}/ignored`).secret;
+		assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+	});
+	const keys = await deriveKeys(secret);
+	const { handlers, sent, ctx } = fakePi("session-1", root);
+	t.after(() => handlers.get("session_shutdown")?.({}, ctx));
+	await handlers.get("session_start")!({}, ctx);
+	const connected = await waitFor(() => stream);
+
+	const messages = () => Promise.all(received.map((data) => unseal(keys.toPhone, data)));
+	const push = (data: string) => connected.write(`data: ${data}\n\n`);
+	const ask = async (message: object) => {
+		const id = crypto.randomUUID();
+		push(await seal(keys.toHub, { ...message, id }));
+		return waitFor(async () => (await messages()).find((answer) => answer.request === id));
+	};
+
+	const [listed] = await waitFor(async () => {
+		const list = (await ask({ type: "sync" })).sessions as { id: string; status: string; turnId?: string }[];
+		return list[0]?.status === "waiting" ? list : undefined;
+	});
+	assert.deepEqual([listed.id, listed.turnId], ["session-1", "a1"]);
+	assert.deepEqual((await ask({ type: "open", session: "session-1" })).turn, {
+		id: "a1",
+		blocks: [{ kind: "text", text: "Answer." }],
+	});
+	assert.equal((await ask({ type: "open", session: "unknown" })).status, 404);
+
+	// Refused: a message made with another key, and one that is too old.
+	const other = await deriveKeys(Buffer.alloc(32).toString("base64url"));
+	push(await seal(other.toHub, { type: "reply", turnId: "a1", reply: "Forged." }));
+	push(await seal(keys.toHub, { type: "reply", turnId: "a1", reply: "Old.", at: Date.now() - 6 * 60_000 }));
+
+	const id = crypto.randomUUID();
+	const reply = await seal(keys.toHub, { type: "reply", turnId: "a1", reply: "From the phone.", id });
+	push(reply);
+	push(reply);
+	const answer = await waitFor(async () => (await messages()).find((message) => message.request === id));
+	assert.deepEqual([answer.status, answer.message], [200, "Sent."]);
+	assert.equal((await ask({ type: "reply", turnId: "a1", reply: "Again." })).status, 409);
+	assert.deepEqual(sent, ["From the phone."], "a repeated message is delivered once");
+	assert.deepEqual([...tokens], [`Bearer ${keys.token}`]);
+	assert.ok(!received.some((data) => data.includes(secret)));
 });

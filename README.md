@@ -158,6 +158,11 @@ menu opens the next turn or the manager. It needs Python GTK 3 with
 `AyatanaAppIndicator3`; set `PI_HUB_TRAY=0` to turn it off. See
 [decision 010](docs/decisions/010-session-hub.md).
 
+To read and answer waiting turns on a phone through the Stuff app, sign in to Stuff on
+the phone, run `node hub/pi-hub.ts pair <Stuff address>`, and scan the code. Keep the
+code private: it gives control of Pi. `node hub/pi-hub.ts unpair` ends the pairing. The
+code display needs `qrencode`, and the laptop must be awake and online.
+
 ## Replace the global profile when ready
 
 After trying the local profile, close Pi sessions using either profile and run:

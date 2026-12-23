@@ -26,6 +26,7 @@ import {
 import type { Command, SessionInfo } from "../extensions/annotate/session-info.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import * as niri from "./niri.ts";
+import { type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
 import { addFolder, devFolders, listProjects, readAddedFolders, scanSessions } from "./sessions.ts";
 
 const hubDir = path.dirname(fileURLToPath(import.meta.url));
@@ -155,6 +156,73 @@ function publish() {
 	page.publish(pageState());
 	notice = undefined;
 	updateTray();
+	updatePhones();
+}
+
+let remote: Remote | undefined;
+let phoneTimer: NodeJS.Timeout | undefined;
+let phoneList = "";
+
+/** Connect to the relay for the paired phone, or disconnect when the pairing is gone. */
+function connectRemote() {
+	remote?.close();
+	const config = readRemote(remoteFile(dataDir));
+	remote = config && startRemote({ config, onRequest: onPhoneRequest, log });
+}
+
+/** Running sessions as the phone lists them: waiting ones first, oldest first. */
+function phoneSessions() {
+	const queue = waiting();
+	const others = [...sessions.values()].filter((session) => !session.stopping && !queue.includes(session));
+	return [...queue, ...others].map((session) => ({
+		id: session.id,
+		name: session.name || session.info?.firstMessage || "New session",
+		folder: path.basename(session.cwd),
+		status: session.status,
+		waitingSince: session.status === "waiting" ? session.waitingSince : undefined,
+		turnId: session.status === "waiting" ? session.open : undefined,
+	}));
+}
+
+/** Send the phone the session list when it changed, once per burst of changes. */
+function updatePhones() {
+	if (!remote || phoneTimer) return;
+	phoneTimer = setTimeout(() => {
+		phoneTimer = undefined;
+		const list = phoneSessions();
+		const json = JSON.stringify(list);
+		if (json === phoneList) return;
+		phoneList = json;
+		remote?.send({ type: "sessions", sessions: list });
+	}, 100);
+}
+
+/**
+ * Answer the paired phone. It reads turns by request and has no view of its own here,
+ * so it never changes what the hub window shows.
+ */
+async function onPhoneRequest(message: Record<string, unknown>): Promise<object> {
+	if (message.type === "sync") return { status: 200, sessions: phoneSessions() };
+	if (message.type === "open" && typeof message.session === "string") {
+		const session = sessions.get(message.session);
+		if (!session?.turn || session.status !== "waiting") return { status: 404, message: "This turn is no longer waiting." };
+		// Tool input and output can be large, so the phone gets only which tools ran.
+		const blocks = session.turn.blocks.map((block) =>
+			block.kind === "tool" ? { kind: block.kind, name: block.name, isError: block.isError } : block,
+		);
+		return { status: 200, turn: { id: session.turn.id, blocks } };
+	}
+	if (message.type === "reply" && typeof message.turnId === "string" && typeof message.reply === "string") {
+		const { session, result } = await answerTurn({
+			turnId: message.turnId,
+			reply: message.reply,
+			annotations: [],
+			action: "send",
+		});
+		if (session && (viewing(session) || view.kind === "manager")) publish();
+		return result;
+	}
+	return { status: 400, message: "The hub does not know this request. It may need an update." };
 }
 
 let tray: ChildProcess | undefined;
@@ -480,16 +548,29 @@ function deliver(session: Session, text: string, action: "send" | "editor"): Pro
 	});
 }
 
-async function onReply(request: ReplyRequest): Promise<ReplyResult> {
+/** Deliver a reply to the turn it names, from the hub window or the phone. `session` is set once delivered. */
+async function answerTurn(request: ReplyRequest): Promise<{ session?: Session; result: ReplyResult }> {
 	const session = [...sessions.values()].find((candidate) => candidate.open === request.turnId);
-	if (!session) return { status: 409, message: "This turn already has a reply." };
+	if (!session) return { result: { status: 409, message: "This turn already has a reply." } };
 	const text = formatReply(request.annotations, request.reply);
-	if (!text) return { status: 400, message: "Nothing to send." };
-	const result = await deliver(session, text, request.action);
-	if (result.status >= 300) return result;
+	if (!text) return { result: { status: 400, message: "Nothing to send." } };
+	// Closed before the delivery, so the window and the phone can't both answer the turn.
 	session.open = undefined;
+	const result = await deliver(session, text, request.action);
+	if (result.status >= 300) {
+		if (session.status !== "working") session.open ??= request.turnId;
+		return { result };
+	}
 	session.compose = undefined;
 	if (session.status === "waiting") session.status = "idle";
+	updateTray();
+	updatePhones();
+	return { session, result };
+}
+
+async function onReply(request: ReplyRequest): Promise<ReplyResult> {
+	const { session, result } = await answerTurn(request);
+	if (!session) return result;
 	if (request.action === "send" && result.status === 200) {
 		const next = waiting()[0];
 		if (next) {
@@ -616,6 +697,7 @@ function updateSession(session: Session, message: Record<string, unknown>) {
 		} else session.status = "idle";
 	}
 	updateTray();
+	updatePhones();
 }
 
 function onDisconnected(session: Session | undefined, socket: net.Socket) {
@@ -625,7 +707,7 @@ function onDisconnected(session: Session | undefined, socket: net.Socket) {
 	publish();
 }
 
-/** Commands from `pi-hub`, sent by the niri key bindings. */
+/** Commands from `pi-hub`, sent by the niri key bindings, and by hand for `remote`. */
 async function onCommand(name: unknown): Promise<string> {
 	log("command:", name);
 	if (name === "next") await stepQueue(1);
@@ -635,6 +717,7 @@ async function onCommand(name: unknown): Promise<string> {
 		await showHub();
 	} else if (name === "toggle") await toggleHub();
 	else if (name === "terminal") await toggleTerminal();
+	else if (name === "remote") connectRemote();
 	else return `Unknown command: ${String(name)}`;
 	return "";
 }
@@ -678,8 +761,10 @@ async function main() {
 	fs.chmodSync(socketPath, 0o600);
 	log(`Pi hub listening on ${socketPath}; page ${new URL(page.url).origin}`);
 	startTray();
+	connectRemote();
 
 	const stop = async () => {
+		remote?.close();
 		const closing = tray;
 		tray = undefined;
 		closing?.kill();
