@@ -21,7 +21,7 @@ export interface RemoteConfig {
  * same number and compares them on connecting, so an outdated half is named instead of
  * quietly ignoring what it does not know.
  */
-export const protocolVersion = 3;
+export const protocolVersion = 4;
 
 /** Messages older than this, or this far in the future, are refused. */
 const maxAgeMs = 5 * 60_000;

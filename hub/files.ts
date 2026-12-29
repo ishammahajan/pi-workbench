@@ -33,7 +33,7 @@ const secretNames = [
 export const isSecret = (file: string) =>
 	file.split(path.sep).some((name) => secretNames.some((secret) => secret.test(name.toLowerCase())));
 
-const contains = (folder: string, file: string) => {
+export const contains = (folder: string, file: string) => {
 	const relative = path.relative(folder, file);
 	return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };

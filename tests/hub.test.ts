@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { WebSocketServer } from "ws";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
 import { alertsFile, createAlerts } from "../hub/alerts.ts";
+import { changedFiles, listFolder, searchFiles } from "../hub/browse.ts";
 import { findFiles, partSize, readableFolders, readFilePart } from "../hub/files.ts";
 import { createRemote, deriveKeys, protocolVersion, remoteFile, seal, unseal } from "../hub/remote.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
@@ -522,6 +523,86 @@ test("a phone reads files inside project folders only, and no secrets", async (t
 	const answer = await ask({ type: "file", path: path.join(root, "notes.md") });
 	assert.equal(Buffer.from(String(answer.data), "base64").toString(), "# Notes");
 	assert.equal((await ask({ type: "file", path: "/etc/hostname" })).status, 403);
+});
+
+test("a phone browses, searches, and sees Git changes in project folders only", async (t) => {
+	const home = temporary(t, "pi-hub-browse-");
+	const repo = path.join(home, "dev", "repo");
+	const project = path.join(repo, "app");
+	const write = (name: string, content = "x") => {
+		const file = path.join(project, name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, content);
+	};
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "pipe" });
+	for (const name of ["src/main.ts", "src/file10.ts", "src/file2.ts", "docs/main/notes.md", "old.ts", "moved.ts", ".env"]) write(name);
+	write(".gitignore", "build/\n");
+	write("build/main.js");
+	fs.writeFileSync(path.join(repo, "above.ts"), "x");
+	fs.writeFileSync(path.join(home, "private.txt"), "x");
+	fs.symlinkSync(path.join(home, "private.txt"), path.join(project, "main-link.txt"));
+	fs.symlinkSync(home, path.join(project, "up"));
+
+	const access = (name = ".", projects = [project]) => ({ folder: path.resolve(project, name), projects, home });
+	const list = async (name?: string) => {
+		const result = await listFolder(access(name));
+		assert.ok(result.status === 200, JSON.stringify(result));
+		return result.entries.map((entry) => entry.name + (entry.folder ? "/" : ""));
+	};
+	const search = async (query: string) => {
+		const result = await searchFiles({ ...access(), query });
+		assert.ok(result.status === 200, JSON.stringify(result));
+		return result.files;
+	};
+	assert.deepEqual(await changedFiles(access()), { status: 200 }, "no Git repository");
+
+	git("init", "-q");
+	git("add", "-f", ".");
+	git("commit", "-qm", "start");
+	assert.deepEqual(await list(), ["build/", "docs/", "src/", ".gitignore", "moved.ts", "old.ts"]);
+	assert.deepEqual(await list("src"), ["file2.ts", "file10.ts", "main.ts"]);
+	assert.deepEqual(await list("build"), ["main.js"], "ignored files can still be browsed");
+
+	assert.deepEqual(await search("MAIN"), ["src/main.ts", "docs/main/notes.md"]);
+	assert.deepEqual(await search("src 10"), ["src/file10.ts"]);
+	assert.deepEqual(await search("env"), []);
+	assert.deepEqual(await search("--help"), []);
+	assert.equal((await searchFiles({ ...access(), query: " " })).status, 400);
+
+	assert.partialDeepStrictEqual(await changedFiles(access()), { files: [], more: false });
+	write("src/main.ts", "changed");
+	write("new folder/añadido.ts");
+	write(".env", "changed");
+	write("build/other.js");
+	fs.writeFileSync(path.join(repo, "above.ts"), "changed");
+	fs.rmSync(path.join(project, "old.ts"));
+	git("mv", "app/moved.ts", "app/renamed.ts");
+	const changes = await changedFiles(access());
+	assert.ok(changes.status === 200);
+	assert.deepEqual(
+		Object.fromEntries(changes.files!.map((file) => [file.path, file.change])),
+		{ "src/main.ts": "changed", "new folder/añadido.ts": "new", "old.ts": "deleted", "moved.ts": "deleted", "renamed.ts": "new" },
+	);
+
+	for (const browse of [listFolder, changedFiles, (options: ReturnType<typeof access>) => searchFiles({ ...options, query: "x" })]) {
+		assert.equal((await browse(access("up"))).status, 403);
+		assert.equal((await browse(access(".."))).status, 403);
+		assert.equal((await browse(access("../nowhere"))).status, 403);
+		assert.equal((await browse(access("../.git", [repo]))).status, 403);
+		assert.equal((await browse(access(home, [home]))).status, 403, "home never counts as a project");
+		assert.equal((await browse(access("nowhere"))).status, 404);
+		assert.equal((await browse(access("src/main.ts"))).status, 400);
+		assert.equal((await browse({ ...access(), folder: "src" })).status, 400);
+	}
+
+	const { ask, root } = await startPhone(t);
+	fs.writeFileSync(path.join(root, "notes.md"), "# Notes");
+	const listed = (await ask({ type: "folder", path: root })).entries as { name: string }[];
+	assert.ok(listed.some(({ name }) => name === "notes.md"));
+	assert.deepEqual((await ask({ type: "search", path: root, query: "notes" })).files, ["notes.md"]);
+	assert.equal((await ask({ type: "changes", path: root })).status, 200);
+	assert.equal((await ask({ type: "folder", path: "/etc" })).status, 403);
 });
 
 test("files a turn names become links the phone can open", async (t) => {

@@ -153,6 +153,11 @@ A phone follows and answers sessions on the `/pi` screen of the user's Stuff app
   temporary folder, such as a screenshot, becomes readable once a session names it, until
   the hub restarts. The system policy asks Pi to name files worth opening by path, so the
   agent needs no new tool.
+- **File browser (C47):** the phone can list a folder, search a project by name, and see
+  what Git shows as changed since the last commit (`hub/browse.ts`), with the same limits
+  as reading. Entries it may not open are left out. The search uses ripgrep, so it skips
+  what Git ignores; those files can still be browsed. A changed file opens whole, not as a
+  diff.
 
 - **Alerts (C44):** when a turn ends and waits for a reply, the hub posts to an ntfy topic
   (`hub/alerts.ts`), and the ntfy app on the phone shows it. The Stuff app is sideloaded

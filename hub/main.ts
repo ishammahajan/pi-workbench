@@ -29,6 +29,7 @@ import {
 import type { Command, SessionInfo } from "../extensions/annotate/session-info.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import { alertsFile, readAlerts, sendAlert } from "./alerts.ts";
+import { changedFiles, listFolder, searchFiles } from "./browse.ts";
 import { findFiles, readableFolders, readFilePart } from "./files.ts";
 import * as niri from "./niri.ts";
 import { protocolVersion, type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
@@ -297,6 +298,11 @@ async function onPhoneRequest(message: Record<string, unknown>): Promise<object 
 			home: homedir(),
 			mentioned: mentionedFiles,
 		});
+	if (message.type === "folder" || message.type === "search" || message.type === "changes") {
+		const access = { folder: message.path, projects: projects().map((project) => project.path), home: homedir() };
+		if (message.type === "folder") return listFolder(access);
+		return message.type === "search" ? searchFiles({ ...access, query: message.query }) : changedFiles(access);
+	}
 	if (message.type === "dictate") return onPhoneDictate(message);
 	return { status: 400, message: "The hub does not know this request. Reload Stuff, or update the hub." };
 }
