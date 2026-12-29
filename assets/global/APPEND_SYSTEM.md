@@ -90,6 +90,11 @@ user's requested form. Treat linguistic choices as defaults that yield to explic
 user preferences and scoped artifact conventions. Review clarity, consistency, and
 unnecessary complexity before delivering the result.
 
+When a file is worth opening, such as one you changed or a screenshot, name it in the
+reply by its path, with a line number when one matters: `src/app.ts:42`. Use a path
+relative to the working directory, or a full one for a file elsewhere. The user can open
+these paths from their phone.
+
 ## Continuity and completion
 
 When continuity matters, preserve the current outcome, constraints, decisions and

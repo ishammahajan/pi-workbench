@@ -14,9 +14,13 @@ export interface SessionView {
 
 /** A tool field's text, or null when the field is not chosen, which keeps large values off the network. */
 type PhoneFields = Record<string, string | null>;
-type PhoneBlock =
+type PhoneBlock = (
 	| Exclude<Block, { kind: "tool" }>
-	| { kind: "tool"; name: string; isError: boolean; running?: boolean; input: PhoneFields; output: PhoneFields };
+	| { kind: "tool"; name: string; isError: boolean; running?: boolean; input: PhoneFields; output: PhoneFields }
+) & {
+	/** Files the block names and the phone may open: absolute paths by the name in the text. */
+	files?: Record<string, string>;
+};
 
 /** Shortest interval between updates to the phone. */
 const intervalMs = 250;
@@ -30,6 +34,8 @@ interface Watch {
 	n: number;
 	/** JSON of what the phone has, to send only what changed. */
 	sent: { head: string; info: string; commands: string; blocks: string[] };
+	/** The state and blocks that were last searched for files. */
+	searched: { state?: SessionView["state"]; blocks: { json: string; files: Record<string, string> }[] };
 }
 
 function phoneBlock(block: Block, fields: ToolFields): PhoneBlock {
@@ -40,15 +46,42 @@ function phoneBlock(block: Block, fields: ToolFields): PhoneBlock {
 	return { ...block, input: pick(block.input, chosen?.input), output: pick(block.output, chosen?.output) };
 }
 
+/** The text of a block that can name files, as far as the phone shows it. */
+function shownText(block: PhoneBlock): string {
+	if (block.kind === "text") return block.text;
+	if (block.kind === "thinking") return "";
+	return [...Object.values(block.input), ...Object.values(block.output)].filter((value) => value !== null).join("\n");
+}
+
 /** Keeps phones up to date with the sessions they have open. */
 export function createWatches(options: {
 	view(session: string): SessionView | undefined;
 	fields(): ToolFields;
+	/** Files a text names, for a session in `cwd`. */
+	files(text: string, cwd: string): Record<string, string>;
 	send(message: object): Promise<void>;
 }) {
 	const watches = new Map<string, Watch>();
 	let changed = false;
 	let running = false;
+
+	/**
+	 * Add the files each block names. Only changed blocks are searched, and all of them when
+	 * the state changes, because a turn can name a file before it makes it.
+	 */
+	function withFiles(blocks: PhoneBlock[], view: SessionView, watch: Watch): PhoneBlock[] {
+		const before = watch.searched.state === view.state ? watch.searched.blocks : [];
+		const searched = blocks.map((block, index) => {
+			const json = JSON.stringify(block);
+			if (before[index]?.json === json) return before[index];
+			return { json, files: options.files(shownText(block), view.info.cwd) };
+		});
+		watch.searched = { state: view.state, blocks: searched };
+		return blocks.map((block, index) => {
+			const { files } = searched[index];
+			return Object.keys(files).length ? { ...block, files } : block;
+		});
+	}
 
 	/** The next message for a watch, or undefined when the phone has everything. */
 	function update(id: string, watch: Watch, fields: ToolFields): object | undefined {
@@ -58,7 +91,8 @@ export function createWatches(options: {
 			return { type: "state", watch: id, n: ++watch.n, state: "gone" };
 		}
 		const { sent } = watch;
-		const blocks = (view.turn?.blocks ?? []).map((block) => phoneBlock(block, fields));
+		const shown = (view.turn?.blocks ?? []).map((block) => phoneBlock(block, fields));
+		const blocks = withFiles(shown, view, watch);
 		const head = { state: view.state, open: view.open, turn: view.turn?.id, length: blocks.length };
 		const next = {
 			head: JSON.stringify(head),
@@ -94,7 +128,7 @@ export function createWatches(options: {
 		/** Start sending a session to the phone, all of it first. */
 		start(id: string, session: string) {
 			const sent = { head: "", info: "", commands: "", blocks: [] };
-			watches.set(id, { session, expires: Date.now() + leaseMs, n: 0, sent });
+			watches.set(id, { session, expires: Date.now() + leaseMs, n: 0, sent, searched: { blocks: [] } });
 			void flush();
 		},
 		/**

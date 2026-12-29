@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -29,6 +29,7 @@ import {
 import type { Command, SessionInfo } from "../extensions/annotate/session-info.ts";
 import { formatReply, type Turn } from "../extensions/annotate/turn.ts";
 import { alertsFile, readAlerts, sendAlert } from "./alerts.ts";
+import { findFiles, readableFolders, readFilePart } from "./files.ts";
 import * as niri from "./niri.ts";
 import { protocolVersion, type Remote, readRemote, remoteFile, startRemote } from "./remote.ts";
 import { addFolder, devFolders, listProjects, readAddedFolders, scanSessions } from "./sessions.ts";
@@ -181,10 +182,25 @@ function connectRemote() {
 	remote = config && startRemote({ config, onRequest: onPhoneRequest, log });
 }
 
+/** Temporary files that sessions named on the phone, which it may therefore read. */
+const mentionedFiles = new Set<string>();
+/** Listing the projects reads every session, too slow for each update of a live turn. */
+const foldersMaxAgeMs = 10_000;
+let phoneFolders = { at: 0, folders: [] as string[] };
+
+function filesIn(text: string, cwd: string): Record<string, string> {
+	if (Date.now() - phoneFolders.at > foldersMaxAgeMs) {
+		const paths = projects().map((project) => project.path);
+		phoneFolders = { at: Date.now(), folders: readableFolders(paths, homedir()) };
+	}
+	return findFiles(text, { cwd, home: homedir(), folders: phoneFolders.folders, temp: tmpdir(), mentioned: mentionedFiles });
+}
+
 /** Sessions open on the phone, kept up to date there. */
 const watches = createWatches({
 	view: phoneView,
 	fields: () => page.fields(),
+	files: filesIn,
 	send: async (message) => remote?.send(message),
 });
 
@@ -273,6 +289,14 @@ async function onPhoneRequest(message: Record<string, unknown>): Promise<object 
 		if (session && (viewing(session) || view.kind === "manager")) publish();
 		return result;
 	}
+	if (message.type === "file")
+		return readFilePart({
+			file: message.path,
+			offset: message.offset,
+			projects: projects().map((project) => project.path),
+			home: homedir(),
+			mentioned: mentionedFiles,
+		});
 	if (message.type === "dictate") return onPhoneDictate(message);
 	return { status: 400, message: "The hub does not know this request. Reload Stuff, or update the hub." };
 }

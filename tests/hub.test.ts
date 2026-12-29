@@ -11,6 +11,7 @@ import { WebSocketServer } from "ws";
 import annotate from "../extensions/annotate/index.ts";
 import { connectHub, readMessages, writeMessage } from "../extensions/annotate/hub-link.ts";
 import { alertsFile, createAlerts } from "../hub/alerts.ts";
+import { findFiles, partSize, readableFolders, readFilePart } from "../hub/files.ts";
 import { createRemote, deriveKeys, protocolVersion, remoteFile, seal, unseal } from "../hub/remote.ts";
 import { devFolders, listProjects, scanSessions } from "../hub/sessions.ts";
 
@@ -461,6 +462,117 @@ test("a phone follows a turn live, and manages sessions without changing the hub
 	assert.equal((await ask({ type: "action", action: "delete", session: "session-1" })).status, 409);
 	assert.equal((await ask({ type: "action", action: "manager" })).status, 400);
 	assert.deepEqual([...new Set(page.states.flatMap(({ state }) => state ?? []))], ["manager"], "the hub window keeps its own view");
+});
+
+test("a phone reads files inside project folders only, and no secrets", async (t) => {
+	const home = temporary(t, "pi-hub-files-");
+	const project = path.join(home, "dev", "app");
+	fs.mkdirSync(path.join(project, ".git"), { recursive: true });
+	fs.mkdirSync(`${project}-other`);
+	const write = (name: string, content: string | Buffer) => fs.writeFileSync(path.join(project, name), content);
+	const read = (name: string, offset?: unknown, projects = [project]) =>
+		readFilePart({ file: path.resolve(project, name), offset, projects, home });
+	const status = async (...args: Parameters<typeof read>) => (await read(...args)).status;
+
+	const long = "é".repeat(partSize);
+	write("long.txt", long);
+	const parts: Buffer[] = [];
+	for (let offset = 0; offset < long.length * 2; ) {
+		const part = await read("long.txt", offset);
+		assert.ok(part.status === 200 && part.kind === "text" && part.size === long.length * 2);
+		parts.push(Buffer.from(part.data, "base64"));
+		offset += parts.at(-1)!.length;
+	}
+	assert.equal(parts.length, 2);
+	assert.equal(Buffer.concat(parts).toString(), long);
+
+	write("empty.txt", "");
+	assert.partialDeepStrictEqual(await read("empty.txt"), { status: 200, kind: "text", size: 0, data: "" });
+	write("shot.png", Buffer.from([0x89, 0x50, 0]));
+	assert.partialDeepStrictEqual(await read("shot.png"), { kind: "image", mime: "image/png", size: 3 });
+	write("program", Buffer.from([1, 0, 2]));
+	assert.partialDeepStrictEqual(await read("program"), { kind: "binary", size: 3, data: "" });
+
+	for (const name of [".env", ".env.local", ".git/config", "server.pem", "credentials.json", ".npmrc"]) {
+		write(name, "secret");
+		assert.equal(await status(name), 403, name);
+	}
+	write(".env.example", "KEY=");
+	assert.equal(await status(".env.example"), 200);
+
+	fs.writeFileSync(path.join(home, "outside.txt"), "outside");
+	fs.writeFileSync(path.join(`${project}-other`, "file.txt"), "outside");
+	fs.symlinkSync(path.join(home, "outside.txt"), path.join(project, "link.txt"));
+	fs.symlinkSync(path.join(project, ".env"), path.join(project, "settings.txt"));
+	fs.symlinkSync(path.join(project, "empty.txt"), path.join(project, "inside.txt"));
+	assert.equal(await status("link.txt"), 403);
+	assert.equal(await status("settings.txt"), 403);
+	assert.equal(await status("inside.txt"), 200);
+	assert.equal(await status("../../outside.txt"), 403);
+	assert.equal(await status("../app-other/file.txt"), 403);
+	// A session that ran in the home folder makes it a project, but not one to read from.
+	assert.equal(await status("../../outside.txt", 0, [home, path.dirname(home), "/"]), 403);
+	assert.equal(await status("missing.txt"), 404);
+	assert.equal(await status("."), 400);
+	assert.equal(await status("empty.txt", -1), 400);
+	assert.equal((await readFilePart({ file: "empty.txt", projects: [project], home })).status, 400);
+
+	const { ask, root } = await startPhone(t);
+	fs.writeFileSync(path.join(root, "notes.md"), "# Notes");
+	const answer = await ask({ type: "file", path: path.join(root, "notes.md") });
+	assert.equal(Buffer.from(String(answer.data), "base64").toString(), "# Notes");
+	assert.equal((await ask({ type: "file", path: "/etc/hostname" })).status, 403);
+});
+
+test("files a turn names become links the phone can open", async (t) => {
+	const base = temporary(t, "pi-hub-links-");
+	const home = path.join(base, "home");
+	const cwd = path.join(home, "dev", "app");
+	const temp = path.join(base, "tmp");
+	const write = (file: string) => {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, "x");
+		return file;
+	};
+	const main = write(path.join(cwd, "src/main.ts"));
+	const route = write(path.join(cwd, "join/[token]/+page.svelte"));
+	const spaced = write(path.join(cwd, "my notes.md"));
+	const shot = write(path.join(temp, "shot.png"));
+	const unnamed = write(path.join(temp, "other.png"));
+	write(path.join(cwd, ".env"));
+	write(path.join(home, "private.txt"));
+	fs.symlinkSync(path.join(home, "private.txt"), path.join(temp, "link.txt"));
+	const mentioned = new Set<string>();
+	const folders = readableFolders([cwd, home], home);
+	const find = (text: string) => findFiles(text, { cwd, home, folders, temp, mentioned });
+
+	for (const text of ["See src/main.ts.", "`src/main.ts:12`", "src/main.ts:12:const a", "(src/main.ts:3-9)", "**src/main.ts**", "[main](src/main.ts#L4)", '"src/main.ts",'])
+		assert.deepEqual(find(text), { "src/main.ts": main }, text);
+	assert.deepEqual(find("~/dev/app/src/main.ts"), { "~/dev/app/src/main.ts": main });
+	assert.deepEqual(find("In join/[token]/+page.svelte, and `my notes.md`"), { "join/[token]/+page.svelte": route, "my notes.md": spaced });
+	assert.deepEqual(find(`src missing.ts .env ~/private.txt ${temp}/link.txt https://a.b/src/main.ts 1.5 e.g.`), {});
+
+	const read = (file: string) => readFilePart({ file, projects: [cwd, home], home, mentioned });
+	assert.equal((await read(shot)).status, 403);
+	assert.deepEqual(find(`![shot](${shot})`), { [shot]: shot });
+	assert.equal((await read(shot)).status, 200);
+	assert.equal((await read(unnamed)).status, 403, "only the named file is readable");
+
+	// A file named before it exists is linked once the turn ends.
+	const { ask, ctx, handlers, root, update } = await startPhone(t);
+	// The hub may still be registering the session.
+	await waitFor(async () => (await ask({ type: "watch", watch: "w1", session: "session-1" })).status === 200 || undefined);
+	await handlers.get("agent_start")!({}, ctx);
+	type Change = { block: { text?: string; files?: Record<string, string> } };
+	const files = (message: Record<string, unknown>) => (message.blocks as Change[] | undefined)?.map(({ block }) => block.files);
+	const say = (text: string) =>
+		handlers.get("message_update")!({ message: { role: "assistant", content: [{ type: "text", text }] } }, ctx);
+	say("Making later.md.");
+	const early = await update("w1", ({ blocks }) => (blocks as Change[] | undefined)?.some(({ block }) => block.text === "Making later.md.") ?? false);
+	assert.deepEqual(files(early), [undefined]);
+	write(path.join(root, "later.md"));
+	say("Making later.md. Done.");
+	await update("w1", (message) => files(message)?.[0]?.["later.md"] === path.join(root, "later.md"));
 });
 
 test("a phone comments on a turn, and dictates with its own microphone", async (t) => {

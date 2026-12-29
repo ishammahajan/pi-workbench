@@ -401,6 +401,15 @@ and its relationship to I02, I06, I08, and I09. Broader release acceptance remai
   approve that release. The steps are in `AGENTS.md`, and `hub/restart.sh` restarts the
   hub from inside one of its sessions.
 
+## Version 31: Files on the phone
+
+- **C47, laptop files on the phone:** The user wants to see the laptop's files, such as
+  images, code, and text, from the Stuff app. They chose a viewer in the app, paths in Pi's
+  output that open it, and a file browser with search and Git changes. They were glad that
+  the agent needs no new tool, and limited access to the project folders. The first two
+  steps add the viewer and the paths that open it. The file browser comes next. See
+  [decision 010](../decisions/010-session-hub.md).
+
 ## Future entries
 
 For each meaningful revision, record the affected principle identifiers, the user's

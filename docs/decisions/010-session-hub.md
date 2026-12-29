@@ -108,7 +108,7 @@ sends `next`, `manager`, or `toggle` back. A Python helper was chosen because No
 no tray library in this repository and the DMS shell already hosts
 StatusNotifierItems. The hub restarts the helper if it fails.
 
-### Phone access (C43, C45)
+### Phone access (C43, C45, C47)
 
 A phone follows and answers sessions on the `/pi` screen of the user's Stuff app.
 
@@ -143,6 +143,16 @@ A phone follows and answers sessions on the `/pi` screen of the user's Stuff app
   transcribes it with the same Gemini session and OpenRouter backup as the window (C29,
   C38). The keys stay on the laptop. The hub sends the text back as it changes, and stops
   after 30 seconds without audio.
+- **Files (C47):** the phone can read files inside project folders (`hub/files.ts`), in
+  parts of 512 KB, and never write them. Links are resolved first, so none leads outside.
+  The home folder and the folders above it never count as projects. Files whose names
+  suggest secrets, such as `.env` and keys, are refused; this goes by name only, so a
+  secret inside an ordinary file is still readable.
+- **File links (C47):** the hub looks for file paths in each block it sends and adds the
+  ones the phone may open, so the phone links only real files. A file in the system's
+  temporary folder, such as a screenshot, becomes readable once a session names it, until
+  the hub restarts. The system policy asks Pi to name files worth opening by path, so the
+  agent needs no new tool.
 
 - **Alerts (C44):** when a turn ends and waits for a reply, the hub posts to an ntfy topic
   (`hub/alerts.ts`), and the ntfy app on the phone shows it. The Stuff app is sideloaded
